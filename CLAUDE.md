@@ -357,7 +357,7 @@ Phase는 **기능 수직 슬라이스**(DB → API → UI)다. 각 Phase가 끝�
 - 명령은 `pnpm` 스크립트만 (4.1절). 구현은 `tsx`라 OS가 바뀌어도 같게 동작한다.
 - 줄바꿈은 `.gitattributes`로 LF 고정. 경로 대소문자는 Linux가 구분하므로 import 경로를 파일명과 정확히 일치시킨다. lint가 잡는다.
 - 네이티브 모듈은 prebuilt 바이너리가 있는 것만. 설치 스크립트는 `pnpm-workspace.yaml`의 `allowBuilds`에 명시한 것만 실행한다.
-- **Node와 pnpm은 사용자 홈에 둔다.** 공유 서버라 시스템 전역에 깔지 않는다 — 다른 프로젝트가 쓰는 런타임을 바꿀 수 있다. Node는 빌드 이미지와 **같은 버전**(`node:24-bookworm-slim` = v24.21.0)을 `~/.local/node`에 풀고, pnpm은 corepack이 `packageManager` 핀(12.4.1)을 따라 붙인다.
+- **Node와 pnpm은 사용자 홈에 둔다.** 공유 서버라 시스템 전역에 깔지 않는다 — 다른 프로젝트가 쓰는 런타임을 바꿀 수 있다. Node는 빌드 이미지와 **같은 버전**(`node:24-bookworm-slim` = v24.21.0)을 `~/.local/node`에 풀고, pnpm은 corepack이 `packageManager` 핀(12.31.0)을 따라 붙인다.
 - **Node 기반 도구에는 `NODE_USE_ENV_PROXY=1`이 필요하다.** 이 서버는 사내 프록시 뒤인데 Node 내장 fetch(corepack·undici)는 프록시 환경변수를 **기본으로 무시한다.** `npm`은 자체 프록시 설정을 써서 되고 corepack은 안 되는 식이라 "네트워크가 되는데 왜 이것만" 으로 보인다 (T-014).
 - PostgreSQL은 **임베디드 실행**이다. `embedded-postgres`가 `.local/pgdata`에 초기화하고 기동한다. 메이저 버전은 이미지와 같게 맞추고(실측 17.10) 개발 DB와 테스트 DB를 분리한다. 서버 프로세스는 root 셸에서 기동을 거부한다.
 - **환경 파일은 둘로 나눈다. `.env`는 개발용, `deploy/.env`는 compose용이다.** 한 파일로는 안 된다 — 앱의 strict 스키마가 compose 전용 키(`WF_PG_PASSWORD`)를 모르는 키로 보고 기동을 거부하고, 반대로 compose는 앱 키를 쓰지 않는다. 개발과 빌드가 같은 호스트가 되면서 생긴 제약이다 (T-015). 둘 다 `.gitignore`가 막는다.

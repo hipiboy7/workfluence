@@ -135,7 +135,7 @@
 |---|---|---|
 | Windows 10·11 또는 Windows Server 2016 이상, **64비트(x64)** | Node.js 24가 지원하는 범위이고([Node.js](https://github.com/nodejs/node/blob/v24.x/BUILDING.md)), 체험용 데이터베이스 실행 파일이 x64용뿐이다. 돌려 보는 곳은 Windows Server 2025다 (9절) | `설정 → 시스템 → 정보`의 "시스템 종류" |
 | Node.js **24** (x64) | 앱을 돌린다. 운영 이미지는 24.21.0이다 | `node --version` → `v24.`으로 시작 |
-| pnpm **12.4.1** | 설치·실행 명령. 판은 저장소가 정한다(`package.json`의 `packageManager`) | 저장소 폴더에서 `pnpm --version` |
+| pnpm **12.31.0** | 설치·실행 명령. 판은 저장소가 정한다(`package.json`의 `packageManager`) | 저장소 폴더에서 `pnpm --version` |
 | Microsoft Visual C++ 재배포 가능 패키지 (x64) | **체험용 데이터베이스(PostgreSQL 17) 실행 파일이 이것을 쓰는데 설치 묶음에 들어 있지 않다** (9절) | 3.3절 |
 | Git for Windows (또는 ZIP 받기) | 저장소를 받는다 | `git --version` |
 | 디스크 여유 3GB 이상 | 설치 파일과 데이터. `pnpm check:env`가 3GB 미만이면 실패로 알린다 | 탐색기에서 드라이브 속성 |
@@ -163,7 +163,7 @@ node --version
 corepack enable
 ```
 
-판 확인은 저장소를 받은 뒤(3.4절) **그 폴더 안에서** 한다. corepack이 저장소가 정한 판(12.4.1)을 인터넷에서 받아 쓴다. 저장소 밖에서 치면 다른 판이 나올 수 있다.
+판 확인은 저장소를 받은 뒤(3.4절) **그 폴더 안에서** 한다. corepack이 저장소가 정한 판(12.31.0)을 인터넷에서 받아 쓴다. 저장소 밖에서 치면 다른 판이 나올 수 있다.
 
 **Windows 10·11의 PowerShell**에서 `pnpm`이 "이 시스템에서 스크립트를 실행할 수 없으므로 ... pnpm.ps1"로 막히면 먼저 한 번 친다(6절 첫 줄 — Windows Server에서는 나지 않는다).
 
@@ -194,7 +194,7 @@ cd C:\workfluence
 pnpm --version
 ```
 
-`12.4.1`이 나와야 한다. 받는 것은 기본 브랜치 `main`이다 — 이 문서와 Windows용 고침(9절)이 들어 있다.
+`12.31.0`이 나와야 한다. 받는 것은 기본 브랜치 `main`이다 — 이 문서와 Windows용 고침(9절)이 들어 있다.
 
 Git 없이 GitHub의 **Code → Download ZIP**으로 받아 `C:\workfluence`에 풀어도 된다.
 
@@ -319,7 +319,7 @@ Remove-NetFirewallRule -DisplayName "workfluence 체험"
 |---|---|---|
 | PowerShell에서 `pnpm`을 치면 "이 시스템에서 스크립트를 실행할 수 없으므로 ... pnpm.ps1" | Windows 10·11의 기본 실행 정책(Restricted)이 pnpm의 PowerShell용 연결 파일을 막는다. Windows Server의 기본값(RemoteSigned)에서는 나지 않는다 ([Microsoft 문서](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies?view=powershell-5.1)) | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`를 한 번 치거나, `pnpm` 대신 `pnpm.cmd`로 친다. 명령 프롬프트(cmd)에서는 나지 않는다 |
 | `pnpm`을 처음 칠 때 `Error when performing the request to https://registry.npmjs.org/pnpm/...` · `ConnectTimeoutError`(`UND_ERR_CONNECT_TIMEOUT`) | 회사망처럼 **프록시 뒤**다. 브라우저는 Windows의 프록시 설정을 쓰지만, corepack이 쓰는 Node의 내장 fetch는 그 설정도 프록시 환경변수도 기본으로 보지 않는다(`CLAUDE.md` 8.1절 — 개발 서버와 같은 까닭) | 프록시 주소를 확인하고(`netsh winhttp show proxy`, 없으면 설정 → 네트워크 및 인터넷 → 프록시) 같은 창에서 `$env:HTTPS_PROXY = 'http://<프록시주소>:<포트>'` · `$env:HTTP_PROXY = $env:HTTPS_PROXY` · `$env:NODE_USE_ENV_PROXY = '1'`을 친 뒤 다시 한다(그 창에서만 먹는다). 프록시를 다루지 않으려면 **라. 받아서 푸는 묶음**(10절 — 브라우저로 받는다) |
-| `pnpm`을 모른다고 하거나 `pnpm --version`이 12.4.1이 아니다 | `corepack enable`을 안 했거나 관리자 권한이 아닌 창에서 했다. 또는 저장소 밖에서 쳤다 | 관리자 권한 창에서 `corepack enable` (3.2절). 판은 `C:\workfluence` 안에서 본다 |
+| `pnpm`을 모른다고 하거나 `pnpm --version`이 12.31.0이 아니다 | `corepack enable`을 안 했거나 관리자 권한이 아닌 창에서 했다. 또는 저장소 밖에서 쳤다 | 관리자 권한 창에서 `corepack enable` (3.2절). 판은 `C:\workfluence` 안에서 본다 |
 | `pnpm dev:db`가 `Execution of PostgreSQL by a user with administrative permissions is not permitted`를 내고 `[dev-db] 실패: undefined`로 끝난다 | Windows용 고침이 들어가기 전의 옛 코드다(2026-09-28 Phase 14 병합 전의 `main`, 또는 그 무렵 받은 폴더). 예전 방식은 데이터베이스 서버를 직접 띄우는데, PostgreSQL은 **관리자 권한 창에서 직접 뜨기를 거부한다.** 클라우드 VM의 내장 Administrator 계정은 모든 창이 관리자 권한이다 ([Microsoft 문서](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/user-account-control/settings-and-configuration)) | `main`을 새로 받는다(`git pull`, 3.4절). 지금 코드는 Windows에서 `pg_ctl`로 띄운다 — `pg_ctl`은 관리자 권한을 뺀 채로 서버를 띄운다 |
 | `pnpm dev:db`가 아무 설명 없이 `code: 3221225781` 또는 `종료 코드 3221225781`로 실패하거나, "Visual C++ 재배포 가능 패키지" 안내가 나온다 | 데이터베이스 실행 파일이 쓰는 `VCRUNTIME140.dll`·`MSVCP140.dll`이 없다 (3221225781 = Windows의 "DLL을 찾을 수 없음") | 3.3절대로 설치하고 다시 띄운다 |
 | `이미 PostgreSQL이 떠 있다 (PID 1234)` | 앞서 띄운 데이터베이스가 아직 돌고 있다 | 그것을 띄운 창 1이 열려 있으면 그대로 쓴다. 없으면 작업 관리자에서 `postgres.exe`를 끝내거나 `Stop-Process -Id 1234`로 끝낸 뒤 다시 띄운다 |

@@ -67,7 +67,7 @@ jobs:
           "core.autocrlf: $(git config --get core.autocrlf)"
           git ls-files --eol package.json .env.example deploy/entrypoint.sh deploy/Dockerfile
 
-      # 체험 문서 3.2 — corepack이 package.json의 packageManager(pnpm 12.4.1)를 따라 붙인다
+      # 체험 문서 3.2 — corepack이 package.json의 packageManager(pnpm 12.31.0)를 따라 붙인다
       - name: pnpm 준비 (corepack)
         run: |
           corepack enable

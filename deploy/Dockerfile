@@ -8,7 +8,7 @@
 # ---------- 1) 빌드 ----------
 FROM node:24-bookworm-slim AS build
 ENV CI=true
-RUN npm install -g pnpm@12.4.1
+RUN npm install -g pnpm@12.31.0
 WORKDIR /src
 
 # 의존성 레이어 캐시: 매니페스트만 먼저

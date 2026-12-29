@@ -4,7 +4,7 @@
   "private": true,
   "description": "금융 폐쇄망 내부용 위키·문서 협업 시스템",
   "license": "Apache-2.0",
-  "packageManager": "pnpm@12.4.1",
+  "packageManager": "pnpm@12.31.0",
   "engines": {
     "node": ">=24 <25"
   },
