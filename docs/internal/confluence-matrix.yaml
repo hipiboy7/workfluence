@@ -8,6 +8,7 @@ meta:
   analyzed_at: "2026-12-29"
   branch: "merge/main-into-phase21"
   commit: "5371c89"
+  revised: "2026-12-29 — Claude 재검토: CF-I-16·CF-I-18·CF-I-20을 met_alt에서 partial로, CF-F-031·CF-N-16·CF-I-26을 out_of_scope에서 in_scope로(사용자 결정)"
   source_doc: "docs/prompts/confluence-requirements.md"
   summary_doc: "docs/분석서_Confluence요구사항.md"
   namespace_note: "기존 docs/기능백로그.md가 F-001~F-024를 사용하므로 충돌 방지를 위해 key에 CF- 접두를 사용한다."
@@ -43,16 +44,16 @@ summary:
   by_status:
     met: 7               # F:4, N:3
     met_recommended: 5   # I:5
-    met_alt: 8           # I:8
-    partial: 61          # F:37, N:16, I:8
+    met_alt: 5           # I:5
+    partial: 64          # F:37, N:16, I:11
     missing: 85          # F:75, N:5, I:5
   by_group:
     F: { total: 116, met: 4, partial: 37, missing: 75 }
     N: { total: 24, met: 3, partial: 16, missing: 5 }
-    I: { total: 26, met_recommended: 5, met_alt: 8, partial: 8, missing: 5 }
+    I: { total: 26, met_recommended: 5, met_alt: 5, partial: 11, missing: 5 }
   by_priority:
-    P1: { total: 96, met_all: 18, partial: 48, missing: 30 }
-    P2: { total: 52, met_all: 2, partial: 13, missing: 37 }
+    P1: { total: 96, met_all: 16, partial: 50, missing: 30 }
+    P2: { total: 52, met_all: 1, partial: 14, missing: 37 }
     P3: { total: 18, met_all: 0, partial: 0, missing: 18 }
 
 extra_capabilities:
@@ -716,7 +717,7 @@ requirements:
     priority: P1
     title: "페이지 제한(Restrictions)"
     status: missing
-    scope_decision: out_of_scope
+    scope_decision: in_scope
     size: L
     impact_layers: [db, shared, api, web]
     depends_on: [CF-F-100, CF-F-105, CF-N-09]
@@ -726,7 +727,7 @@ requirements:
     implemented: []
     gaps:
       - "페이지 단위 보기/편집 3단계 제한 모델, 권한 판정, 잠금 아이콘 UI 전무"
-    repo_refs: ["docs/scope-definition.md:107"]
+    repo_refs: ["docs/scope-definition.md:95", "docs/기능백로그.md F-028"]
 
   - key: CF-F-032
     orig_id: F-032
@@ -2751,17 +2752,17 @@ requirements:
     priority: P1
     title: "이관 포맷"
     status: missing
-    scope_decision: out_of_scope
+    scope_decision: in_scope
     size: L
     impact_layers: [shared, api, ops]
     depends_on: [CF-F-013, CF-F-112, CF-I-26]
     evidence:
-      - "docs/scope-definition.md:105"
+      - "docs/scope-definition.md:93"
       - "scripts/backup-create.ts"
     implemented: []
     gaps:
       - "Full Export XML 스키마 및 Confluence 입출력 이관 포맷 전무"
-    repo_refs: ["docs/scope-definition.md:105"]
+    repo_refs: ["docs/scope-definition.md:93", "docs/기능백로그.md F-026"]
 
   - key: CF-N-17
     orig_id: N-17
@@ -3242,18 +3243,20 @@ requirements:
     category: "비동기"
     priority: P2
     title: "PDF 생성"
-    status: met_alt
+    status: partial
     scope_decision: out_of_scope
-    size: none
-    impact_layers: []
+    size: L
+    impact_layers: [api, deploy]
     depends_on: [CF-F-013]
     evidence:
       - "packages/shared/src/html.ts:103-175"
       - "apps/api/src/pages/pages.module.ts:127-143"
     implemented:
       - "대안 채택: 외부 자원 0건 자체 완결 HTML + @media print CSS(단건 페이지 브라우저 인쇄→PDF 저장)"
-    gaps: []
-    repo_refs: ["CLAUDE.md:100", "docs/scope-definition.md:104"]
+    gaps:
+      - "서버가 PDF 파일을 만드는 기능 부재 — 한 페이지를 HTML로 받아 브라우저에서 사람이 인쇄해야 한다"
+      - "스페이스 단위 PDF 내보내기 부재(보류 7에서 PDF는 하지 않기로 닫음)"
+    repo_refs: ["CLAUDE.md:134", "docs/scope-definition.md:92"]
 
   - key: CF-I-17
     orig_id: I-17
@@ -3282,18 +3285,19 @@ requirements:
     category: "인증"
     priority: P1
     title: "디렉터리 연동"
-    status: met_alt
+    status: partial
     scope_decision: deferred
-    size: none
-    impact_layers: []
+    size: S
+    impact_layers: [ops]
     depends_on: [CF-F-107, CF-F-077]
     evidence:
       - "apps/api/src/auth/oidc/http.provider.ts:17-101"
       - "apps/api/src/auth/auth.service.ts:206-345"
     implemented:
       - "대안 채택: OIDC SSO(PKCE) + 그룹→역할 JIT 동기화 + 외부 계정 비밀번호 변경 금지 적용(실 IdP 검증 보류)"
-    gaps: []
-    repo_refs: ["CLAUDE.md:104"]
+    gaps:
+      - "사내 실 IdP 실연동 미확인 — 모의 OIDC로만 검증했고, 모의 통과는 완료가 아니다(CLAUDE.md 9.1절, 보류 11)"
+    repo_refs: ["CLAUDE.md:138"]
 
   - key: CF-I-19
     orig_id: I-19
@@ -3322,10 +3326,10 @@ requirements:
     category: "배포"
     priority: P1
     title: "CI/CD"
-    status: met_alt
+    status: partial
     scope_decision: in_scope
-    size: none
-    impact_layers: []
+    size: M
+    impact_layers: [deploy, ops]
     depends_on: []
     evidence:
       - ".github/workflows/ci.yml"
@@ -3333,8 +3337,10 @@ requirements:
       - "scripts/release-verify.ts"
     implemented:
       - "대안 채택: GitHub Actions CI + 폐쇄망 오프라인 반입 번들(images.tar·SBOM·SHA256SUMS·커밋 라벨 강제 검증)"
-    gaps: []
-    repo_refs: []
+    gaps:
+      - "CI가 앱 이미지를 빌드하지 않음 — 이미지는 Linux 서버에서 사람이 만든다(보류 5)"
+      - "자동 배포와 무중단 롤링 교체 부재(단일 앱 서버)"
+    repo_refs: ["CLAUDE.md:132"]
 
   - key: CF-I-21
     orig_id: I-21
@@ -3448,13 +3454,13 @@ requirements:
     priority: P1
     title: "마이그레이션"
     status: missing
-    scope_decision: out_of_scope
+    scope_decision: in_scope
     size: L
     impact_layers: [shared, api, ops]
     depends_on: [CF-F-112, CF-N-16]
     evidence:
-      - "docs/scope-definition.md:105"
+      - "docs/scope-definition.md:93"
     implemented: []
     gaps:
       - "기존 Confluence Full Export(XML) + 첨부 파싱 및 자체 스키마 이관 도구 전무"
-    repo_refs: ["docs/scope-definition.md:105"]
+    repo_refs: ["docs/scope-definition.md:93", "docs/기능백로그.md F-026"]
