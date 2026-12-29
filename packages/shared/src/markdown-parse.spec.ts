@@ -457,6 +457,80 @@ describe('성능 — 끝없이 오래 걸리는 입력이 없다', () => {
     within(3000, () => parseMarkdown(`| a | b |\n|---|---|\n${'| 1 | 2 |\n'.repeat(5000)}`));
     within(3000, () => parseMarkdown('- 항목\n'.repeat(20_000)));
   });
+
+  // 상한(100만 자)에 가까운 입력 — 고치기 전에는 4만 자만 넣어도 1.2~5.7초(제곱 시간)·표 800×3000줄은 1.9초로 실패했다
+  const DOS_SPACES = 950_000;
+
+  it('문단 끝 줄의 긴 빈칸 뒤 글자 — 정규식 되돌아가기 없이 1초 안에 끝난다', () => {
+    within(1000, () => {
+      const r = parseMarkdown(`a${' '.repeat(DOS_SPACES)}b`);
+      expect(r.ok).toBe(true);
+    });
+  });
+
+  it('문단 중간 줄의 긴 빈칸 뒤 글자 — 줄바꿈 판정이 1초 안에 끝난다', () => {
+    within(1000, () => {
+      const r = parseMarkdown(`a${' '.repeat(DOS_SPACES)}b\nc`);
+      expect(r.ok).toBe(true);
+    });
+  });
+
+  it('제목 안의 긴 빈칸 뒤 글자 — 닫는 # 떼기가 1초 안에 끝난다', () => {
+    within(1000, () => {
+      const r = parseMarkdown(`# a${' '.repeat(DOS_SPACES)}b`);
+      expect(r.ok).toBe(true);
+    });
+  });
+
+  it('제목 표지 뒤 긴 빈칸 + U+2028 — 제목 정규식이 되돌아가지 않고 1초 안에 끝난다', () => {
+    within(1000, () => {
+      const r = parseMarkdown(`#${' '.repeat(DOS_SPACES)}\u2028`);
+      expect(r.ok).toBe(true);
+    });
+  });
+
+  it('노드 상한을 넘는 큰 표 — 본문·머리 줄 모두 칸을 만들기 전에 1초 안에 거절하고 입력을 되읊지 않는다', () => {
+    const secret = '비밀머리칸999';
+    const head = `|${secret}${'|a'.repeat(799)}|`;
+    const delim = `${'|-'.repeat(800)}|`;
+    within(1000, () => {
+      const r = parseMarkdown(`${head}\n${delim}\n${'x\n'.repeat(3_000)}`);
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.errors.join(' ')).not.toContain(secret);
+    });
+    // 상한(100만 자)에 가까운 큰 표(약 90만 자)와 머리 줄만으로 5만 노드를 넘는 표(약 80만 자)
+    within(1000, () => {
+      const r = parseMarkdown(`${head}\n${delim}\n${'x\n'.repeat(450_000)}`);
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.errors.join(' ')).not.toContain(secret);
+    });
+    within(1000, () => {
+      const wideHead = `|${secret}${'|a'.repeat(199_999)}|`;
+      const wideDelim = `${'|-'.repeat(200_000)}|`;
+      const r = parseMarkdown(`${wideHead}\n${wideDelim}`);
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.errors.join(' ')).not.toContain(secret);
+    });
+  });
+
+  it('노드 5만 아래의 큰 표(10칸 × 2,000줄)는 여전히 받는다', () => {
+    const head = `|${Array.from({ length: 10 }, (_, idx) => `c${idx}`).join('|')}|`;
+    const delim = `|${Array.from({ length: 10 }, () => '---').join('|')}|`;
+    const rows = 'x\n'.repeat(1_999);
+    const r = parseMarkdown(`${head}\n${delim}\n${rows}`);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.doc.content?.[0].content?.length).toBe(2_000);
+  });
+
+  it('의미 고정 — 닫는 # 떼기·줄 끝 빈칸·비공백 문자 유지', () => {
+    expect(body('# a #')).toEqual([{ type: 'heading', attrs: { level: 1 }, content: [t('a')] }]);
+    expect(body('# a#')).toEqual([{ type: 'heading', attrs: { level: 1 }, content: [t('a#')] }]);
+    expect(body('# #')).toEqual([{ type: 'heading', attrs: { level: 1 } }]);
+    expect(body('###')).toEqual([{ type: 'heading', attrs: { level: 3 } }]);
+    expect(body('가  \n나')).toEqual([p(t('가'), { type: 'hardBreak' }, t('나'))]);
+    expect(body('가 \n나')).toEqual([p(t('가 나'))]);
+    expect(body('가\u00A0')).toEqual([p(t('가\u00A0'))]);
+  });
 });
 
 describe('보장 — 어떤 입력에도 던지지 않고, 성공하면 정본 검증을 통과한다', () => {
