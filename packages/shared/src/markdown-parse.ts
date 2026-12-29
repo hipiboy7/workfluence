@@ -1,5 +1,5 @@
 import { DOCUMENT_SCHEMA_VERSION, MARKDOWN_LIMITS } from './constants';
-import { ALLOWED_LINK_HREF, validateDocument, type DocMark, type DocNode } from './document';
+import { ALLOWED_LINK_HREF, MAX_DOCUMENT_NODES, validateDocument, type DocMark, type DocNode } from './document';
 
 /**
  * 마크다운 → 문서 JSON (A등급, docs/spinoff/public-api 설계서 3.4절 · FR-2215).
@@ -25,6 +25,7 @@ class ParseError extends Error {}
 
 interface Ctx {
   work: number;
+  tableNodes: number;
 }
 
 interface Line {
@@ -294,7 +295,7 @@ function parseInline(src: string, ctx: Ctx, loc: Loc): DocNode[] {
 
 const RE_FENCE_BT = /^( {0,3})(`{3,})([^`]*)$/;
 const RE_FENCE_TD = /^( {0,3})(~{3,})(.*)$/;
-const RE_HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/;
+const RE_HEADING = /^ {0,3}(#{1,6})(?:[ \t]|$)/;
 const RE_HR = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const RE_QUOTE = /^ {0,3}>/;
 const RE_BULLET = /^( {0,3})([-+*])(?=[ \t]|$)(.*)$/;
@@ -304,6 +305,40 @@ const CODE_LANGUAGE = /^[A-Za-z0-9_+.#-]{1,40}$/;
 const isBlank = (t: string): boolean => BLANK.test(t);
 const indentOf = (t: string): number => /^ */.exec(t)![0].length;
 const stripIndent = (t: string, n: number): string => t.slice(Math.min(n, indentOf(t)));
+
+/** 줄 끝의 빈칸·탭만 뗀다 — 정규식 `/[ \t]+$/`는 긴 빈칸 뒤 글자에서 제곱 시간, `trimEnd()`는 다른 공백까지 뗀다 */
+function trimEndHoriz(s: string): string {
+  let end = s.length;
+  while (end > 0) {
+    const ch = s.charCodeAt(end - 1);
+    if (ch !== 0x20 && ch !== 0x09) break;
+    end--;
+  }
+  return end === s.length ? s : s.slice(0, end);
+}
+
+/** 제목 끝의 닫는 `#`을 뗀다 — 끝의 빈칸·탭 → `#`들 → 그 앞이 줄 머리나 빈칸·탭일 때만 (`# a#`는 유지, `# #`은 빈 제목) */
+function stripClosingHashes(s: string): string {
+  let end = s.length;
+  while (end > 0) {
+    const ch = s.charCodeAt(end - 1);
+    if (ch !== 0x20 && ch !== 0x09) break;
+    end--;
+  }
+  let hashStart = end;
+  while (hashStart > 0 && s.charCodeAt(hashStart - 1) === 0x23) hashStart--;
+  if (hashStart < end && (hashStart === 0 || s.charCodeAt(hashStart - 1) === 0x20 || s.charCodeAt(hashStart - 1) === 0x09)) {
+    return s.slice(0, hashStart);
+  }
+  return s;
+}
+
+/** 줄 끝에 연달아 붙은 같은 문자 개수 — `/\\+$/`의 되돌아가기를 피한다 */
+function countTrailingChar(s: string, code: number): number {
+  let i = s.length;
+  while (i > 0 && s.charCodeAt(i - 1) === code) i--;
+  return s.length - i;
+}
 
 /** 문단 도중에 새 블록을 여는 줄인가 — 목록은 빈 항목·`1`이 아닌 번호로는 문단을 끊지 못한다 (CommonMark) */
 function startsBlock(t: string, nested = false): boolean {
@@ -402,7 +437,7 @@ function parseBlocks(lines: Line[], depth: number, ctx: Ctx): DocNode[] {
 
     const h = RE_HEADING.exec(t);
     if (h) {
-      const raw = (h[2] ?? '').replace(/(^|[ \t]+)#+[ \t]*$/, '').trim();
+      const raw = stripClosingHashes(t.slice(h[0].length)).trim();
       const content = inlineOf(raw, L.no);
       blocks.push({ type: 'heading', attrs: { level: h[1].length }, ...(content.length ? { content } : {}) });
       i++;
@@ -495,6 +530,14 @@ function parseBlocks(lines: Line[], depth: number, ctx: Ctx): DocNode[] {
     const table = tableHead(lines, i);
     if (table) {
       const width = table.head.length;
+      const rowCost = 2 * width + 1;
+      const addTableRow = (no: number): void => {
+        ctx.tableNodes += rowCost;
+        if (ctx.tableNodes > MAX_DOCUMENT_NODES) {
+          throw new ParseError(`${no}행: 표가 너무 크다 (문서 노드 ${MAX_DOCUMENT_NODES}개까지)`);
+        }
+      };
+      addTableRow(L.no);
       const cell = (kind: 'tableHeader' | 'tableCell', text: string, col: number, no: number): DocNode => ({
         type: kind,
         ...(table.aligns[col] ? { attrs: { align: table.aligns[col] } } : {}),
@@ -503,8 +546,9 @@ function parseBlocks(lines: Line[], depth: number, ctx: Ctx): DocNode[] {
       const rows: DocNode[] = [{ type: 'tableRow', content: table.head.map((c, col) => cell('tableHeader', c, col, L.no)) }];
       i += 2;
       while (i < lines.length && !isBlank(lines[i].t) && !startsBlock(lines[i].t)) {
-        const cells = splitRow(lines[i].t);
         const no = lines[i].no;
+        addTableRow(no);
+        const cells = splitRow(lines[i].t);
         rows.push({ type: 'tableRow', content: Array.from({ length: width }, (_, col) => cell('tableCell', cells[col] ?? '', col, no)) });
         i++;
       }
@@ -522,12 +566,11 @@ function parseBlocks(lines: Line[], depth: number, ctx: Ctx): DocNode[] {
       starts.push(text.length);
       const s = pl.t.replace(/^[ \t]+/, '');
       if (idx === para.length - 1) {
-        text += s.replace(/[ \t]+$/, '');
+        text += trimEndHoriz(s);
         return;
       }
-      const bs = /\\+$/.exec(s);
-      if (bs && bs[0].length % 2 === 1) text += `${s.slice(0, -1)}\n`; // 줄 끝 `\` — 줄바꿈
-      else if (/ {2,}$/.test(s)) text += `${s.trimEnd()}\n`; // 줄 끝 빈칸 둘 — 줄바꿈
+      if (countTrailingChar(s, 0x5c) % 2 === 1) text += `${s.slice(0, -1)}\n`; // 줄 끝 `\` — 줄바꿈
+      else if (s.endsWith('  ')) text += `${s.trimEnd()}\n`; // 줄 끝 빈칸 둘 — 줄바꿈
       else text += `${s.trimEnd()} `; // 그냥 줄바꿈은 빈칸 하나
     });
     const loc: Loc = (pos) => {
@@ -551,7 +594,7 @@ export function parseMarkdown(input: string): MarkdownParseResult {
   }
   try {
     const lines: Line[] = input.split(/\r\n|\r|\n/).map((t, idx) => ({ t: t.replace(/^\t+/, (m) => '    '.repeat(m.length)), no: idx + 1 }));
-    const blocks = parseBlocks(lines, 0, { work: 0 });
+    const blocks = parseBlocks(lines, 0, { work: 0, tableNodes: 0 });
     const doc: DocNode = {
       type: 'doc',
       attrs: { schemaVersion: DOCUMENT_SCHEMA_VERSION },
