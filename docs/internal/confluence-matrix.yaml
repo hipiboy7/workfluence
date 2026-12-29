@@ -1,0 +1,3460 @@
+# Confluence 요구사항 166건 정형 충족 매트릭스 (LLM 분석·갱신용 단일 출처)
+# - Claude/Gemini는 이 파일에서 priority, status, scope_decision, depends_on, size, impact_layers로 바로 필터·계획한다.
+# - 요구사항 원문(불변): docs/prompts/confluence-requirements.md
+# - 사람용 요약·ELI5: docs/분석서_Confluence요구사항.md
+
+meta:
+  schema_version: 1
+  analyzed_at: "2026-12-29"
+  branch: "merge/main-into-phase21"
+  commit: "5371c89"
+  source_doc: "docs/prompts/confluence-requirements.md"
+  summary_doc: "docs/분석서_Confluence요구사항.md"
+  namespace_note: "기존 docs/기능백로그.md가 F-001~F-024를 사용하므로 충돌 방지를 위해 key에 CF- 접두를 사용한다."
+
+enums:
+  status:
+    - met              # 요구사항 핵심 조건 모두 충족
+    - met_recommended  # 인프라 권장 1안으로 충족
+    - met_alt          # 인프라 검증된 대안 기술로 충족
+    - partial          # 핵심 일부 구현, 필수 하위 조건 누락 또는 방식 상이
+    - missing          # 코드·스키마·UI·설정 부재
+  scope_decision:
+    - in_scope         # 현재 구현 대상(이미 구현 또는 추가 개발 확정)
+    - out_of_scope     # docs/scope-definition.md 등에서 의도적 제외 확정
+    - deferred         # 현장 검증 보류 또는 추후 재검토
+    - undecided        # 도입 범위 의사결정 필요
+  size:
+    - none             # 이미 충족(추가 작업 없음)
+    - S                # 단일 계층 변경 (설계서_Architecture.md 11절 기준)
+    - M                # 2개 이상 계층 변경
+    - L                # DB 마이그레이션 또는 신규 인프라·엔진 필요
+  impact_layers:
+    - shared
+    - db
+    - api
+    - web
+    - deploy
+    - docs
+    - ops
+
+summary:
+  total: 166
+  by_status:
+    met: 7               # F:4, N:3
+    met_recommended: 5   # I:5
+    met_alt: 8           # I:8
+    partial: 61          # F:37, N:16, I:8
+    missing: 85          # F:75, N:5, I:5
+  by_group:
+    F: { total: 116, met: 4, partial: 37, missing: 75 }
+    N: { total: 24, met: 3, partial: 16, missing: 5 }
+    I: { total: 26, met_recommended: 5, met_alt: 8, partial: 8, missing: 5 }
+  by_priority:
+    P1: { total: 96, met_all: 18, partial: 48, missing: 30 }
+    P2: { total: 52, met_all: 2, partial: 13, missing: 37 }
+    P3: { total: 18, met_all: 0, partial: 0, missing: 18 }
+
+extra_capabilities:
+  - name: "실시간 동시 편집(Yjs CRDT + 서버 관문 + 멘션 귀속)"
+    evidence:
+      - "apps/api/src/pages/collab/collab.gateway.ts"
+      - "apps/api/src/pages/domain/gate.ts"
+      - "apps/api/src/pages/domain/makers.ts"
+      - "apps/web/src/components/CollabEditor.tsx"
+  - name: "금융 폐쇄망 RHEL 9 오프라인 반입 및 Docker RPM 서명 검증 번들"
+    evidence:
+      - "scripts/release-bundle.ts"
+      - "scripts/release-verify.ts"
+      - "scripts/docker-bundle.ts"
+      - "docs/guide/설치및실행가이드.md"
+  - name: "사내 LLM(vLLM OpenAI 호환) SSE 스트리밍 질문방 및 AES-256-GCM 키 암호화"
+    evidence:
+      - "apps/api/src/llm/llm.module.ts"
+      - "apps/api/src/llm/openai.client.ts"
+      - "apps/api/src/llm/domain/secret.ts"
+  - name: "내장 채팅(1:1·그룹) 및 Headless AI 에이전트 WebSocket/API 토큰 접속"
+    evidence:
+      - "apps/api/src/chat/chat.gateway.ts"
+      - "apps/api/src/chat/chat.service.ts"
+      - "apps/api/src/v1/v1-chat.controller.ts"
+  - name: "사용자 단위 권한 위임 체계(DELEGATION 4종)"
+    evidence:
+      - "packages/shared/src/permissions.ts:38-55"
+      - "apps/api/drizzle/0012_grants.sql"
+
+requirements:
+  # ============================================================
+  # 1. 기능 요구사항 — A. 스페이스 (CF-F-002 ~ CF-F-014)
+  # ============================================================
+  - key: CF-F-002
+    orig_id: F-002
+    group: F
+    category: "A.스페이스"
+    priority: P1
+    title: "스페이스 데이터 모델"
+    status: partial
+    scope_decision: in_scope
+    size: M
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-038]
+    evidence:
+      - "apps/api/src/db/schema.ts:102-180"
+      - "apps/api/src/db/schema.ts:208-267"
+    implemented:
+      - "spaces(name, key, description, kind, status, categoryId, createdBy, suspended*, deletedAt)"
+      - "하위 계층 pages 트리(spaceId, parentId, position), attachments(pageId), labels/pageLabels"
+    gaps:
+      - "spaces 아바타(아이콘/로고) 필드 부재"
+      - "블로그 엔티티/테이블 부재"
+      - "라벨·첨부가 스페이스 직속이 아닌 페이지 하위로만 연결"
+    repo_refs: []
+
+  - key: CF-F-003
+    orig_id: F-003
+    group: F
+    category: "A.스페이스"
+    priority: P1
+    title: "사이트 스페이스(Global)"
+    status: partial
+    scope_decision: in_scope
+    size: M
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-002, CF-F-006]
+    evidence:
+      - "apps/api/src/spaces/spaces.module.ts:46-50"
+      - "apps/api/src/spaces/spaces.service.ts:212-241"
+      - "packages/shared/src/schemas.ts:154-159"
+      - "apps/web/src/pages/SpacesPage.tsx:33-62"
+    implemented:
+      - "team 스페이스 생성 API/UI 및 space.create 권한 통제"
+      - "생성자 owner 자동 등록 및 WF+6자 키 자동 생성"
+    gaps:
+      - "Space key 사용자 수동 입력 불가(의도적 자동 생성)"
+      - "스페이스 생성 시 템플릿 선택 기능 부재"
+      - "전사 공용 공개 스페이스 모델 부재(Crew 초대 전용)"
+    repo_refs: ["docs/scope-definition.md:180-185"]
+
+  - key: CF-F-004
+    orig_id: F-004
+    group: F
+    category: "A.스페이스"
+    priority: P1
+    title: "개인 스페이스"
+    status: partial
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-074, CF-F-103]
+    evidence:
+      - "apps/api/src/spaces/spaces.service.ts:244-250"
+      - "packages/shared/src/permissions.ts:249-252"
+      - "apps/api/src/users/users.usecases.ts:38-52"
+    implemented:
+      - "계정 생성·승인·OIDC 최초 로그인 시 비공개 personal 스페이스 자동 생성"
+      - "본인 및 관리자만 읽기·쓰기 가능"
+    gaps:
+      - "개인 스페이스 공개 전환 불가(Crew 추가 400 차단)"
+      - "수동 Add Personal Space UI 부재"
+      - "People Directory 및 개인 프로필 하위 노출 부재"
+    repo_refs: ["docs/scope-definition.md:171"]
+
+  - key: CF-F-005
+    orig_id: F-005
+    group: F
+    category: "A.스페이스"
+    priority: P1
+    title: "스페이스 디렉터리"
+    status: partial
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-012]
+    evidence:
+      - "apps/api/src/spaces/spaces.service.ts:163-201"
+      - "packages/shared/src/schemas.ts:183-195"
+      - "apps/web/src/pages/SpacesPage.tsx:21-103"
+      - "apps/web/src/pages/admin/AdminSpacesPage.tsx:167-269"
+    implemented:
+      - "내 스페이스 통합 목록(SpacesPage) 및 관리자 전체 목록(q, status, limit)"
+      - "이름순 고정 정렬"
+    gaps:
+      - "All / Site / Personal / My / Archived 탭 UI 부재"
+      - "카테고리별 필터링 API/UI 부재"
+      - "페이지네이션 및 정렬 옵션 선택 부재(상한 200/500)"
+    repo_refs: []
+
+  - key: CF-F-006
+    orig_id: F-006
+    group: F
+    category: "A.스페이스"
+    priority: P1
+    title: "스페이스 권한 설정"
+    status: partial
+    scope_decision: undecided
+    size: L
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-105, CF-F-106]
+    evidence:
+      - "apps/api/src/spaces/spaces.module.ts:78-115"
+      - "packages/shared/src/permissions.ts:235-259"
+      - "apps/web/src/pages/SpacePage.tsx:221-319"
+      - "apps/api/src/auth/auth.guard.ts:86-92"
+    implemented:
+      - "팀 스페이스 Crew(owner/editor/viewer) 추가·역할 변경·제거 UI/API"
+    gaps:
+      - "익명 사용자(Anonymous Access) 권한 설정 불가(전 경로 로그인 필수)"
+      - "로그인 사용자 전체(Licensed Users) 일괄 권한 부여 및 그룹 단위 권한 부재"
+      - "세부 행위별(페이지/댓글/첨부/내보내기) 권한 매트릭스 부재"
+    repo_refs: ["docs/scope-definition.md:181-182"]
+
+  - key: CF-F-007
+    orig_id: F-007
+    group: F
+    category: "A.스페이스"
+    priority: P2
+    title: "사이드바 구성"
+    status: partial
+    scope_decision: undecided
+    size: M
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-002, CF-F-038]
+    evidence:
+      - "apps/web/src/layout/SpaceSideNav.tsx:20-168"
+      - "apps/web/src/components/SpaceManage.tsx:224-226"
+    implemented:
+      - "스페이스 이름·메타 표시, 스페이스 첫 화면/새 페이지 링크, 접기·펼치기 페이지 트리"
+    gaps:
+      - "스페이스 아바타 표시·변경 부재"
+      - "Blog 바로가기 부재"
+      - "Space shortcuts(내부·타 스페이스·외부 URL 커스텀 바로가기) 부재"
+      - "Navigation display options(트리/하위페이지 표시 전환) 부재"
+    repo_refs: []
+
+  - key: CF-F-008
+    orig_id: F-008
+    group: F
+    category: "A.스페이스"
+    priority: P3
+    title: "테마 적용"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-113]
+    evidence:
+      - "apps/web/src/styles.css:6-45"
+    implemented: []
+    gaps:
+      - "스페이스별 테마 선택·적용/해제 및 확장 플러그인 구조 전무"
+    repo_refs: []
+
+  - key: CF-F-009
+    orig_id: F-009
+    group: F
+    category: "A.스페이스"
+    priority: P3
+    title: "컬러 스키마"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-008]
+    evidence:
+      - "apps/web/src/styles.css:6-45"
+    implemented: []
+    gaps:
+      - "스페이스별 커스텀 색상(Top Bar 등 9개 요소) 저장 및 적용 기능 전무"
+    repo_refs: []
+
+  - key: CF-F-010
+    orig_id: F-010
+    group: F
+    category: "A.스페이스"
+    priority: P3
+    title: "레이아웃 정의"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-008]
+    evidence:
+      - "apps/web/src/layout/AppLayout.tsx"
+      - "packages/shared/src/html.ts:103-175"
+    implemented: []
+    gaps:
+      - "Site / Content / Export 3계층 커스텀 레이아웃 정의 기능 전무"
+    repo_refs: []
+
+  - key: CF-F-011
+    orig_id: F-011
+    group: F
+    category: "A.스페이스"
+    priority: P1
+    title: "스페이스 삭제"
+    status: met
+    scope_decision: in_scope
+    size: none
+    impact_layers: []
+    depends_on: [CF-F-028]
+    evidence:
+      - "apps/web/src/components/SpaceManage.tsx:41-47"
+      - "packages/shared/src/permissions.ts:246"
+      - "apps/api/src/spaces/spaces.service.ts:327-337"
+      - "apps/api/src/trash/trash.service.ts:137-149"
+      - "apps/api/src/cli/trash-purge.ts:48-107"
+    implemented:
+      - "ConfirmDialog 삭제 확인 절차 및 생성자/관리자 권한 통제"
+      - "soft delete 후 휴지통 복원 및 보존 기간 초과 시 연쇄 물리 삭제"
+    gaps: []
+    repo_refs: ["docs/scope-definition.md:190"]
+
+  - key: CF-F-012
+    orig_id: F-012
+    group: F
+    category: "A.스페이스"
+    priority: P2
+    title: "스페이스 아카이브"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-101, CF-F-005]
+    evidence:
+      - "packages/shared/src/constants.ts:24"
+      - "apps/api/src/search/search.service.ts:48-61"
+      - "apps/web/src/pages/SpacesPage.tsx:21-25"
+    implemented: []
+    gaps:
+      - "suspended는 읽기 전용 중지이며 archived 상태 없음"
+      - "기본 검색 제외, '아카이브 포함' 검색 옵션, 일반 스페이스 목록 제외 미구현"
+      - "빠른 탐색·활동 스트림·대시보드 미노출 조건 미구현"
+    repo_refs: ["docs/scope-definition.md:187"]
+
+  - key: CF-F-013
+    orig_id: F-013
+    group: F
+    category: "A.스페이스"
+    priority: P2
+    title: "스페이스 내보내기"
+    status: missing
+    scope_decision: out_of_scope
+    size: L
+    impact_layers: [shared, api, web, deploy]
+    depends_on: [CF-N-16, CF-I-16]
+    evidence:
+      - "apps/api/src/pages/pages.module.ts:121-141"
+      - "packages/shared/src/html.ts:138-175"
+    implemented: []
+    gaps:
+      - "스페이스 단위 Normal(PDF), Full(XML), Custom 내보내기 및 PDF 옵션 전무(단건 HTML 내보내기만 존재)"
+    repo_refs: ["docs/scope-definition.md:104-105"]
+
+  - key: CF-F-014
+    orig_id: F-014
+    group: F
+    category: "A.스페이스"
+    priority: P2
+    title: "스페이스 오버뷰(Space tools)"
+    status: partial
+    scope_decision: undecided
+    size: M
+    impact_layers: [web]
+    depends_on: [CF-F-012, CF-F-013, CF-F-016]
+    evidence:
+      - "apps/web/src/pages/SpacePage.tsx:221-322"
+      - "apps/web/src/components/SpaceManage.tsx:48-345"
+    implemented:
+      - "스페이스 설정·Crew·분류·중지·삭제 관리 영역 제공"
+    gaps:
+      - "콘텐츠 도구(스페이스 템플릿·휴지통·재정렬), 내보내기, 아카이브 통합 메뉴 부재"
+    repo_refs: []
+
+  # ============================================================
+  # 1. 기능 요구사항 — B. 페이지·블로그 (CF-F-015 ~ CF-F-040)
+  # ============================================================
+  - key: CF-F-015
+    orig_id: F-015
+    group: F
+    category: "B.페이지·블로그"
+    priority: P1
+    title: "페이지 생성·수정"
+    status: met
+    scope_decision: in_scope
+    size: none
+    impact_layers: []
+    depends_on: []
+    evidence:
+      - "apps/api/src/pages/pages.service.ts:142-187"
+      - "apps/web/src/pages/SpacePage.tsx:111-219"
+      - "apps/web/src/pages/PageEditorPage.tsx:274-301"
+    implemented:
+      - "빈 페이지 생성, Space/Parent 지정, 단독·실시간 편집, 저장/닫기"
+    gaps: []
+    repo_refs: []
+
+  - key: CF-F-016
+    orig_id: F-016
+    group: F
+    category: "B.페이지·블로그"
+    priority: P2
+    title: "페이지 템플릿"
+    status: partial
+    scope_decision: in_scope
+    size: M
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-014]
+    evidence:
+      - "apps/api/src/db/schema.ts:340-352"
+      - "apps/api/src/templates/templates.service.ts:27-110"
+      - "apps/web/src/components/TemplateFromPage.tsx:19-125"
+      - "apps/web/src/pages/SpacePage.tsx:200-211"
+    implemented:
+      - "전역 페이지 템플릿 CRUD API, 생성 시 선택·재사용, 기존 페이지에서 템플릿 저장"
+    gaps:
+      - "스페이스별 템플릿 모델 부재(전역·관리자 전용)"
+      - "전용 템플릿 작성·수정 UI(PATCH UI) 부재"
+    repo_refs: []
+
+  - key: CF-F-017
+    orig_id: F-017
+    group: F
+    category: "B.페이지·블로그"
+    priority: P1
+    title: "페이지 액션 메뉴"
+    status: partial
+    scope_decision: undecided
+    size: M
+    impact_layers: [web]
+    depends_on: [CF-F-027, CF-F-033, CF-F-039, CF-F-087, CF-F-090]
+    evidence:
+      - "apps/web/src/pages/PageViewPage.tsx:144-195"
+    implemented:
+      - "편집·하위 페이지 만들기·옮기기·삭제·이력·HTML 내보내기·텍스트/마크다운 복사 버튼"
+    gaps:
+      - "즐겨찾기, Watching 토글, 공유(Share), '…' 집계 메뉴, 페이지 복사, Word 가져오기 부재"
+    repo_refs: []
+
+  - key: CF-F-018
+    orig_id: F-018
+    group: F
+    category: "B.페이지·블로그"
+    priority: P1
+    title: "에디터 골격"
+    status: partial
+    scope_decision: undecided
+    size: M
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-029, CF-F-031, CF-F-035, CF-F-090]
+    evidence:
+      - "apps/web/src/pages/PageEditorPage.tsx:187-391"
+      - "apps/api/src/db/schema.ts:186-200"
+    implemented:
+      - "제목 + TipTap WYSIWYG 본문, 저장/닫기(미저장 종료 경고)"
+    gaps:
+      - "에디터 내 라벨·권한(제한) 설정 부재"
+      - "저장 전 Preview 모드 부재"
+      - "Notify watchers용 변경 커멘트 입력 및 저장 컬럼 부재"
+    repo_refs: []
+
+  - key: CF-F-019
+    orig_id: F-019
+    group: F
+    category: "B.페이지·블로그"
+    priority: P1
+    title: "텍스트 서식"
+    status: partial
+    scope_decision: undecided
+    size: S
+    impact_layers: [shared, web]
+    depends_on: []
+    evidence:
+      - "packages/shared/src/document.ts:34-59"
+      - "apps/web/src/components/formatActions.ts:62-160"
+    implemented:
+      - "굵게·기울임·밑줄·취소선·인라인코드·제목·목록·인용·코드블록"
+    gaps:
+      - "텍스트 정렬(좌·중·우) 미구현(P9에서 textAlign 의도적 제거)"
+      - "문단 들여쓰기/내어쓰기 미구현"
+    repo_refs: []
+
+  - key: CF-F-020
+    orig_id: F-020
+    group: F
+    category: "B.페이지·블로그"
+    priority: P1
+    title: "삽입(Insert) 메뉴"
+    status: partial
+    scope_decision: undecided
+    size: L
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-041, CF-F-049]
+    evidence:
+      - "packages/shared/src/document.ts:32-48"
+      - "apps/web/src/components/formatActions.ts:115-161"
+    implemented:
+      - "링크, 수평선(구분선), 표 삽입"
+    gaps:
+      - "본문 이미지 삽입 불가(document.ts ALLOWED_NODES에 image 노드 부재)"
+      - "본문 첨부파일 삽입, 이모티콘, 심볼, 매크로 삽입 및 통합 Insert 메뉴 부재"
+    repo_refs: []
+
+  - key: CF-F-021
+    orig_id: F-021
+    group: F
+    category: "B.페이지·블로그"
+    priority: P2
+    title: "페이지 레이아웃(섹션)"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, web]
+    depends_on: []
+    evidence:
+      - "packages/shared/src/document.ts:32-48"
+      - "apps/web/src/components/extensions.ts"
+    implemented: []
+    gaps:
+      - "다단 섹션 추가·삭제·위아래 이동·컬럼 조합 노드 및 UI 전무"
+    repo_refs: []
+
+  - key: CF-F-022
+    orig_id: F-022
+    group: F
+    category: "B.페이지·블로그"
+    priority: P1
+    title: "테이블 편집"
+    status: partial
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, web]
+    depends_on: []
+    evidence:
+      - "apps/web/src/components/formatActions.ts:53-167"
+      - "apps/web/src/components/extensions.ts:158"
+      - "packages/shared/src/document.ts:46-47"
+    implemented:
+      - "표 삽입(3x3 헤더), 행·열 삽입·삭제, 표 삭제"
+    gaps:
+      - "반응형/고정 폭 선택 및 열 너비 조절 불가(resizable: false)"
+      - "셀 병합·분리 UI, 행·열 잘라내기/붙여넣기, 헤딩 지정 토글, 셀 배경색 부재"
+    repo_refs: []
+
+  - key: CF-F-023
+    orig_id: F-023
+    group: F
+    category: "B.페이지·블로그"
+    priority: P1
+    title: "링크"
+    status: partial
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-020, CF-F-024, CF-F-040, CF-F-072]
+    evidence:
+      - "apps/web/src/components/FormatToolbar.tsx:108-120"
+      - "apps/web/src/components/LinkDialog.tsx:18-105"
+      - "packages/shared/src/document.ts:122"
+    implemented:
+      - "Ctrl+K 단축키, 텍스트 링크 삽입·편집·제거(Unlink), 외부·내부·# URL 입력"
+    gaps:
+      - "삽입 창 검색/최근 본 페이지/파일/웹링크 탭 전무(단일 URL 입력만 존재)"
+      - "이미지 링크 및 연동 이슈 링크 부재"
+    repo_refs: []
+
+  - key: CF-F-024
+    orig_id: F-024
+    group: F
+    category: "B.페이지·블로그"
+    priority: P2
+    title: "앵커"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, web]
+    depends_on: [CF-F-023]
+    evidence:
+      - "packages/shared/src/document.ts:32-48"
+      - "packages/shared/src/html.ts:91-95"
+    implemented: []
+    gaps:
+      - "페이지 내 앵커 정의 노드·매크로 및 헤딩 id 속성 자동 생성 부재"
+    repo_refs: []
+
+  - key: CF-F-025
+    orig_id: F-025
+    group: F
+    category: "B.페이지·블로그"
+    priority: P1
+    title: "페이지 이동"
+    status: partial
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, api, web]
+    depends_on: [CF-N-14]
+    evidence:
+      - "apps/api/src/pages/pages.service.ts:421-462"
+      - "apps/api/src/pages/domain/tree.ts:36-38"
+      - "apps/web/src/components/MovePage.tsx:16-107"
+    implemented:
+      - "동일 스페이스 내 트리 이동, 대상 부모 선택 UI, 하위 트리 동반 이동 및 순환·깊이 차단"
+    gaps:
+      - "스페이스 간(cross-space) 페이지 이동 불가(tree.ts에서 명시 차단)"
+      - "incoming 링크 참조 추적 및 처리 로직 부재"
+    repo_refs: []
+
+  - key: CF-F-026
+    orig_id: F-026
+    group: F
+    category: "B.페이지·블로그"
+    priority: P2
+    title: "페이지 순서 배열"
+    status: partial
+    scope_decision: undecided
+    size: S
+    impact_layers: [api, web]
+    depends_on: []
+    evidence:
+      - "apps/api/src/db/schema.ts:169"
+      - "apps/api/src/pages/pages.service.ts:81"
+      - "apps/web/src/components/MovePage.tsx:83-92"
+    implemented:
+      - "pages.position 영속화 및 MovePage 드롭다운 수동 위치 지정"
+    gaps:
+      - "드래그&드롭 수동 재정렬 UI 부재"
+      - "기본 제목(알파벳)순 정렬 및 재정렬 기능 부재(position, createdAt 순 고정)"
+    repo_refs: []
+
+  - key: CF-F-027
+    orig_id: F-027
+    group: F
+    category: "B.페이지·블로그"
+    priority: P1
+    title: "페이지 복사"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-015]
+    evidence:
+      - "apps/api/src/pages/pages.module.ts"
+      - "apps/web/src/pages/PageViewPage.tsx:144-195"
+    implemented: []
+    gaps:
+      - "페이지 복제(대상 위치·제목·첨부 선택 후 복사본 생성) API 및 UI 전무"
+    repo_refs: []
+
+  - key: CF-F-028
+    orig_id: F-028
+    group: F
+    category: "B.페이지·블로그"
+    priority: P1
+    title: "휴지통·복원"
+    status: partial
+    scope_decision: in_scope
+    size: M
+    impact_layers: [api, web, ops]
+    depends_on: [CF-I-15]
+    evidence:
+      - "apps/api/src/trash/trash.module.ts:13-46"
+      - "apps/api/src/trash/trash.service.ts:27-149"
+      - "apps/web/src/pages/TrashPage.tsx"
+      - "apps/api/src/cli/trash-purge.ts"
+    implemented:
+      - "삭제 페이지·스페이스 휴지통 보관, 복원, 보존 기간 정책(기본 30일), CLI 물리 삭제"
+    gaps:
+      - "UI/API 개별 영구 삭제(Purge) 및 전체 비우기(Purge All) 부재"
+      - "자동 스케줄러 미내장 및 스페이스별 휴지통 분리 부재"
+    repo_refs: []
+
+  - key: CF-F-029
+    orig_id: F-029
+    group: F
+    category: "B.페이지·블로그"
+    priority: P1
+    title: "라벨(태그)"
+    status: partial
+    scope_decision: undecided
+    size: M
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-097, CF-F-098]
+    evidence:
+      - "apps/api/src/labels/labels.service.ts:42-106"
+      - "apps/web/src/components/Labels.tsx:14-75"
+      - "apps/web/src/pages/LabelPage.tsx:11-50"
+    implemented:
+      - "페이지 라벨 추가·제거, 라벨별 페이지 목록, 백엔드 전체 라벨 목록 API(GET /api/labels)"
+    gaps:
+      - "첨부파일 라벨 추가·제거 부재"
+      - "라벨 자동완성 UI 미연결(Labels.tsx에서 /api/labels 미호출)"
+      - "통합 검색 내 라벨 필터 및 북마크 부재"
+    repo_refs: []
+
+  - key: CF-F-030
+    orig_id: F-030
+    group: F
+    category: "B.페이지·블로그"
+    priority: P1
+    title: "초안(Draft)"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-074]
+    evidence:
+      - "apps/api/src/db/schema.ts:161-180"
+      - "apps/api/src/db/schema.ts:319-338"
+    implemented: []
+    gaps:
+      - "미배포 초안 상태 모델 및 사용자별 Drafts 목록 열람·삭제 기능 전무"
+    repo_refs: []
+
+  - key: CF-F-031
+    orig_id: F-031
+    group: F
+    category: "B.페이지·블로그"
+    priority: P1
+    title: "페이지 제한(Restrictions)"
+    status: missing
+    scope_decision: out_of_scope
+    size: L
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-100, CF-F-105, CF-N-09]
+    evidence:
+      - "apps/api/src/pages/pages.service.ts:35"
+      - "packages/shared/src/permissions.ts:224-276"
+    implemented: []
+    gaps:
+      - "페이지 단위 보기/편집 3단계 제한 모델, 권한 판정, 잠금 아이콘 UI 전무"
+    repo_refs: ["docs/scope-definition.md:107"]
+
+  - key: CF-F-032
+    orig_id: F-032
+    group: F
+    category: "B.페이지·블로그"
+    priority: P2
+    title: "자동완성 트리거"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [web, api]
+    depends_on: [CF-F-020, CF-F-023, CF-F-049, CF-F-086]
+    evidence:
+      - "apps/web/src/components/extensions.ts"
+      - "apps/web/package.json:18-32"
+    implemented: []
+    gaps:
+      - "에디터 내 [ 페이지 링크, ! 첨부, { 매크로, @ 사용자 맨션, // 날짜 삽입 트리거 전무"
+    repo_refs: []
+
+  - key: CF-F-033
+    orig_id: F-033
+    group: F
+    category: "B.페이지·블로그"
+    priority: P2
+    title: "Word 문서 가져오기"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-020]
+    evidence:
+      - "packages/shared/src/constants.ts:289"
+    implemented: []
+    gaps:
+      - ".docx 파싱→위키 페이지 변환 및 충돌 해결·제목 분할 가져오기 기능 전무"
+    repo_refs: []
+
+  - key: CF-F-034
+    orig_id: F-034
+    group: F
+    category: "B.페이지·블로그"
+    priority: P2
+    title: "페이지 정보 패널"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-N-14, CF-F-031]
+    evidence:
+      - "apps/web/src/pages/PageViewPage.tsx:146-196"
+      - "packages/shared/src/schemas.ts:397-402"
+    implemented: []
+    gaps:
+      - "전용 Page Information 패널, Incoming/Outgoing 링크, 권한 요약, 최근 변경 요약 전무"
+    repo_refs: []
+
+  - key: CF-F-035
+    orig_id: F-035
+    group: F
+    category: "B.페이지·블로그"
+    priority: P1
+    title: "버전 히스토리"
+    status: partial
+    scope_decision: in_scope
+    size: S
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-018]
+    evidence:
+      - "apps/api/src/pages/pages.service.ts:331-419"
+      - "packages/shared/src/diff.ts:144-205"
+      - "apps/web/src/pages/PageHistoryPage.tsx:62-184"
+      - "apps/api/src/db/schema.ts:186-200"
+    implemented:
+      - "버전 목록(번호·작성자·날짜), 임의 두 버전 블록/낱말 diff 비교, 이전 버전 복원(append-only)"
+    gaps:
+      - "버전별 변경 커멘트 저장 컬럼 및 UI 부재"
+    repo_refs: []
+
+  - key: CF-F-036
+    orig_id: F-036
+    group: F
+    category: "B.페이지·블로그"
+    priority: P1
+    title: "태스크 목록(Task List)"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-032, CF-F-037]
+    evidence:
+      - "packages/shared/src/document.ts:32-48"
+      - "packages/shared/src/document.spec.ts:178"
+    implemented: []
+    gaps:
+      - "taskList/taskItem 노드(P7에서 제거), @ 담당자 할당, // 마감일, 완료 체크 전무"
+    repo_refs: []
+
+  - key: CF-F-037
+    orig_id: F-037
+    group: F
+    category: "B.페이지·블로그"
+    priority: P1
+    title: "태스크 조회"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-036]
+    evidence:
+      - "apps/api/src/db/schema.ts"
+      - "apps/web/src/App.tsx"
+    implemented: []
+    gaps:
+      - "내 작업(Assigned to me / Created by me, 완료·미완료 필터) 화면 및 API 전무"
+    repo_refs: []
+
+  - key: CF-F-038
+    orig_id: F-038
+    group: F
+    category: "B.페이지·블로그"
+    priority: P2
+    title: "블로그 포스트"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-002, CF-F-079]
+    evidence:
+      - "apps/api/src/db/schema.ts"
+      - "apps/web/src/App.tsx"
+    implemented: []
+    gaps:
+      - "스페이스별 블로그 포스트 작성·목록·날짜/작성자 탐색·구독 전무"
+    repo_refs: []
+
+  - key: CF-F-039
+    orig_id: F-039
+    group: F
+    category: "B.페이지·블로그"
+    priority: P1
+    title: "즐겨찾기"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-074]
+    evidence:
+      - "apps/api/src/db/schema.ts"
+      - "apps/web/src/pages/PageViewPage.tsx"
+    implemented: []
+    gaps:
+      - "페이지·스페이스 즐겨찾기 등록/해제 및 Favorites 목록 전무"
+    repo_refs: []
+
+  - key: CF-F-040
+    orig_id: F-040
+    group: F
+    category: "B.페이지·블로그"
+    priority: P2
+    title: "최근 본 페이지"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-093]
+    evidence:
+      - "apps/api/src/db/schema.ts"
+      - "apps/web/src/App.tsx"
+    implemented: []
+    gaps:
+      - "페이지 열람 이력 저장 및 Recently Viewed 목록 전무"
+    repo_refs: []
+
+  # ============================================================
+  # 1. 기능 요구사항 — C. 파일 (CF-F-041 ~ CF-F-048)
+  # ============================================================
+  - key: CF-F-041
+    orig_id: F-041
+    group: F
+    category: "C.파일"
+    priority: P1
+    title: "파일 업로드"
+    status: partial
+    scope_decision: in_scope
+    size: M
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-020]
+    evidence:
+      - "apps/api/src/attachments/attachments.module.ts:27-36"
+      - "apps/web/src/components/Attachments.tsx:33-47"
+    implemented:
+      - "페이지 하단 첨부 구획에서 파일 업로드(확장자·MIME·매직바이트 검증)"
+    gaps:
+      - "에디터 본문 내 파일·이미지 업로드/삽입 불가"
+      - "로컬 파일 드래그&드롭 첨부 미구현"
+    repo_refs: []
+
+  - key: CF-F-042
+    orig_id: F-042
+    group: F
+    category: "C.파일"
+    priority: P2
+    title: "첨부 표시 옵션"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, web]
+    depends_on: [CF-F-020, CF-F-041, CF-I-12]
+    evidence:
+      - "packages/shared/src/document.ts:32-48"
+    implemented: []
+    gaps:
+      - "본문 삽입 첨부·이미지의 사이즈·링크 방식·윤곽선 표시 옵션 전무"
+    repo_refs: []
+
+  - key: CF-F-043
+    orig_id: F-043
+    group: F
+    category: "C.파일"
+    priority: P1
+    title: "파일 자동 버전 관리"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-N-15]
+    evidence:
+      - "apps/api/src/db/schema.ts:208-226"
+      - "apps/api/src/attachments/attachments.service.ts:98-106"
+    implemented: []
+    gaps:
+      - "동일 파일명 재업로드 시 버전 자동 증가 및 버전 목록 확인 기능 전무(별도 행 추가, 디스크 SHA-256 중복제거만 존재)"
+    repo_refs: []
+
+  - key: CF-F-044
+    orig_id: F-044
+    group: F
+    category: "C.파일"
+    priority: P2
+    title: "파일 뷰어"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [api, web, deploy]
+    depends_on: [CF-F-043, CF-I-12, CF-I-13]
+    evidence:
+      - "apps/api/src/attachments/attachments.module.ts:40-49"
+      - "apps/web/src/components/Attachments.tsx:96"
+    implemented: []
+    gaps:
+      - "인라인 미리보기, 버전 보기, 새 버전 업로드, 파일 코멘트, 확대/축소, 슬라이드쇼, 전체화면 전무(강제 다운로드만 제공)"
+    repo_refs: []
+
+  - key: CF-F-045
+    orig_id: F-045
+    group: F
+    category: "C.파일"
+    priority: P1
+    title: "첨부 본문 색인"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [db, api, deploy]
+    depends_on: [CF-F-096, CF-I-14, CF-I-15]
+    evidence:
+      - "apps/api/src/attachments/attachments.service.ts:68-107"
+      - "apps/api/src/search/search.service.ts:43-62"
+    implemented: []
+    gaps:
+      - "Word/Excel/PPT/PDF/Text/HTML 첨부 본문 텍스트 추출 및 검색 색인 전무"
+    repo_refs: ["docs/guide/장애대응가이드.md:308"]
+
+  - key: CF-F-046
+    orig_id: F-046
+    group: F
+    category: "C.파일"
+    priority: P1
+    title: "파일 접근 권한"
+    status: partial
+    scope_decision: in_scope
+    size: M
+    impact_layers: [shared, api]
+    depends_on: [CF-F-031, CF-F-044, CF-N-09]
+    evidence:
+      - "apps/api/src/attachments/attachments.service.ts:57-131"
+      - "apps/api/src/attachments/attachments.usecases.ts:34-43"
+    implemented:
+      - "스페이스 권한 상속(목록·다운로드 읽기, 업로드·삭제 쓰기), 서버 프록시 다운로드, 다운로드 감사로그"
+    gaps:
+      - "페이지 단위 제한 상속 부재"
+      - "다운로드/미리보기 권한 분리 부재"
+    repo_refs: []
+
+  - key: CF-F-047
+    orig_id: F-047
+    group: F
+    category: "C.파일"
+    priority: P2
+    title: "파일 기반 토론"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-044]
+    evidence:
+      - "apps/api/src/db/schema.ts"
+    implemented: []
+    gaps:
+      - "미리보기 파일 위 좌표 지정 핀 코멘트 및 리뷰 스레드 전무"
+    repo_refs: []
+
+  - key: CF-F-048
+    orig_id: F-048
+    group: F
+    category: "C.파일"
+    priority: P3
+    title: "Office 파일 편집"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [api, web, deploy]
+    depends_on: [CF-F-043, CF-I-13, CF-N-23]
+    evidence:
+      - "deploy/compose.yml"
+    implemented: []
+    gaps:
+      - "Edit in Office 편집 및 버전 즉시 반영 전무"
+    repo_refs: []
+
+  # ============================================================
+  # 1. 기능 요구사항 — D. 매크로 (CF-F-049 ~ CF-F-073)
+  # ============================================================
+  - key: CF-F-049
+    orig_id: F-049
+    group: F
+    category: "D.매크로"
+    priority: P1
+    title: "매크로 엔진"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-020, CF-F-032]
+    evidence:
+      - "packages/shared/src/document.ts:32-48"
+      - "apps/web/src/components/extensions.ts"
+    implemented: []
+    gaps:
+      - "매크로 등록·검색·삽입, 파라미터 다이얼로그, 직렬화/렌더링, 사용자 정의 확장 구조 전무"
+    repo_refs: []
+
+  - key: CF-F-050
+    orig_id: F-050
+    group: F
+    category: "D.매크로"
+    priority: P1
+    title: "Table of Contents"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, web]
+    depends_on: [CF-F-049, CF-F-024]
+    evidence:
+      - "packages/shared/src/document.ts:32-48"
+    implemented: []
+    gaps:
+      - "스타일 기반 자동 목차 매크로 및 파라미터(Output Type, Numbering, Heading Level 등) 전무"
+    repo_refs: []
+
+  - key: CF-F-051
+    orig_id: F-051
+    group: F
+    category: "D.매크로"
+    priority: P1
+    title: "Info / Tip / Note / Warning"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, web]
+    depends_on: [CF-F-049]
+    evidence:
+      - "packages/shared/src/document.ts:32-48"
+    implemented: []
+    gaps:
+      - "강조 박스 4종(일반·초록·노랑·빨강) 노드·렌더·내보내기 전무"
+    repo_refs: []
+
+  - key: CF-F-052
+    orig_id: F-052
+    group: F
+    category: "D.매크로"
+    priority: P2
+    title: "Expand"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, web]
+    depends_on: [CF-F-049]
+    evidence:
+      - "packages/shared/src/document.ts:32-48"
+    implemented: []
+    gaps:
+      - "접기/펼치기(Expand) 노드 및 UI 전무"
+    repo_refs: []
+
+  - key: CF-F-053
+    orig_id: F-053
+    group: F
+    category: "D.매크로"
+    priority: P2
+    title: "Code Block"
+    status: partial
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, web]
+    depends_on: [CF-F-049]
+    evidence:
+      - "packages/shared/src/document.ts:40"
+      - "apps/web/src/components/formatActions.ts:104-113"
+      - "apps/web/package.json:18-32"
+    implemented:
+      - "TipTap 기본 codeBlock 노드 및 language 속성 스키마 허용"
+    gaps:
+      - "Syntax highlighting 렌더러, 언어 선택 UI, Title, Collapsible, Show line number, Theme 부재"
+    repo_refs: []
+
+  - key: CF-F-054
+    orig_id: F-054
+    group: F
+    category: "D.매크로"
+    priority: P2
+    title: "Attachments Macro"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-049, CF-F-043, CF-F-044]
+    evidence:
+      - "apps/web/src/components/Attachments.tsx"
+    implemented: []
+    gaps:
+      - "본문 삽입용 Attachments Macro 및 패턴/라벨/구버전/미리보기/정렬 파라미터 전무(고정 하단 구획만 존재)"
+    repo_refs: []
+
+  - key: CF-F-055
+    orig_id: F-055
+    group: F
+    category: "D.매크로"
+    priority: P2
+    title: "Change History Macro"
+    status: missing
+    scope_decision: undecided
+    size: S
+    impact_layers: [shared, web]
+    depends_on: [CF-F-049, CF-F-035]
+    evidence:
+      - "apps/web/src/pages/PageHistoryPage.tsx"
+    implemented: []
+    gaps:
+      - "본문 삽입용 변경 이력 매크로 전무(별도 PageHistoryPage만 존재)"
+    repo_refs: []
+
+  - key: CF-F-056
+    orig_id: F-056
+    group: F
+    category: "D.매크로"
+    priority: P2
+    title: "Children Display Macro"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-049]
+    evidence:
+      - "packages/shared/src/document.ts:32-48"
+    implemented: []
+    gaps:
+      - "본문 삽입용 하위 페이지 목록 출력 매크로 전무"
+    repo_refs: []
+
+  - key: CF-F-057
+    orig_id: F-057
+    group: F
+    category: "D.매크로"
+    priority: P2
+    title: "Page Tree Macro"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, web]
+    depends_on: [CF-F-049]
+    evidence:
+      - "apps/web/src/layout/SpaceSideNav.tsx"
+    implemented: []
+    gaps:
+      - "본문 삽입용 동적 계층 페이지 트리 매크로 전무(좌측 사이드바만 존재)"
+    repo_refs: []
+
+  - key: CF-F-058
+    orig_id: F-058
+    group: F
+    category: "D.매크로"
+    priority: P3
+    title: "Page Index Macro"
+    status: missing
+    scope_decision: undecided
+    size: S
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-049]
+    evidence:
+      - "packages/shared/src/document.ts:32-48"
+    implemented: []
+    gaps:
+      - "스페이스 전체 페이지 알파벳 색인 매크로 전무"
+    repo_refs: []
+
+  - key: CF-F-059
+    orig_id: F-059
+    group: F
+    category: "D.매크로"
+    priority: P3
+    title: "Labels List Macro"
+    status: missing
+    scope_decision: undecided
+    size: S
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-049, CF-F-029]
+    evidence:
+      - "apps/api/src/labels/labels.service.ts"
+    implemented: []
+    gaps:
+      - "스페이스 라벨 목록 본문 삽입 매크로 전무"
+    repo_refs: []
+
+  - key: CF-F-060
+    orig_id: F-060
+    group: F
+    category: "D.매크로"
+    priority: P3
+    title: "Contributors Macro"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-049]
+    evidence:
+      - "packages/shared/src/document.ts:32-48"
+    implemented: []
+    gaps:
+      - "작성자/기여자 집계 매크로 전무"
+    repo_refs: []
+
+  - key: CF-F-061
+    orig_id: F-061
+    group: F
+    category: "D.매크로"
+    priority: P3
+    title: "User List Macro"
+    status: missing
+    scope_decision: undecided
+    size: S
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-049, CF-F-103]
+    evidence:
+      - "packages/shared/src/document.ts:32-48"
+    implemented: []
+    gaps:
+      - "사용자 목록 표시 매크로 전무"
+    repo_refs: []
+
+  - key: CF-F-062
+    orig_id: F-062
+    group: F
+    category: "D.매크로"
+    priority: P2
+    title: "Task Report Macro"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-049, CF-F-036, CF-F-037]
+    evidence:
+      - "packages/shared/src/document.ts:32-48"
+    implemented: []
+    gaps:
+      - "태스크 필터·집계 리포트 매크로 전무"
+    repo_refs: []
+
+  - key: CF-F-063
+    orig_id: F-063
+    group: F
+    category: "D.매크로"
+    priority: P2
+    title: "Chart Macro"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [shared, web]
+    depends_on: [CF-F-049]
+    evidence:
+      - "apps/web/package.json:18-32"
+    implemented: []
+    gaps:
+      - "표 데이터 기반 8종 차트(Pie/Bar/3D Bar/Time Series/XY Line/XY Area/Area/Gantt) 렌더링 매크로 전무"
+    repo_refs: []
+
+  - key: CF-F-064
+    orig_id: F-064
+    group: F
+    category: "D.매크로"
+    priority: P3
+    title: "Roadmap Planner Macro"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [shared, web]
+    depends_on: [CF-F-049]
+    evidence:
+      - "apps/web/package.json:18-32"
+    implemented: []
+    gaps:
+      - "시각적 릴리스 타임라인 매크로 전무"
+    repo_refs: []
+
+  - key: CF-F-065
+    orig_id: F-065
+    group: F
+    category: "D.매크로"
+    priority: P3
+    title: "Navigation Map Macro"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-049, CF-F-029]
+    evidence:
+      - "packages/shared/src/document.ts:32-48"
+    implemented: []
+    gaps:
+      - "라벨 기반 탐색 맵 매크로 전무"
+    repo_refs: []
+
+  - key: CF-F-066
+    orig_id: F-066
+    group: F
+    category: "D.매크로"
+    priority: P2
+    title: "Office Macro"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [shared, api, web, deploy]
+    depends_on: [CF-F-049, CF-I-13]
+    evidence:
+      - "deploy/compose.yml"
+    implemented: []
+    gaps:
+      - "본문 내 Excel/PowerPoint/Word 문서 삽입·표시 매크로 전무"
+    repo_refs: []
+
+  - key: CF-F-067
+    orig_id: F-067
+    group: F
+    category: "D.매크로"
+    priority: P2
+    title: "PDF Macro"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-049, CF-F-044]
+    evidence:
+      - "packages/shared/src/document.ts:32-48"
+    implemented: []
+    gaps:
+      - "본문 내 PDF 문서 콘텐츠 표시 매크로 전무"
+    repo_refs: []
+
+  - key: CF-F-068
+    orig_id: F-068
+    group: F
+    category: "D.매크로"
+    priority: P2
+    title: "Multimedia Macro"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-049, CF-F-041]
+    evidence:
+      - "apps/api/src/attachments/domain/upload.ts:8-26"
+    implemented: []
+    gaps:
+      - "비디오·애니메이션 멀티미디어 업로드 허용 및 본문 재생 매크로 전무"
+    repo_refs: []
+
+  - key: CF-F-069
+    orig_id: F-069
+    group: F
+    category: "D.매크로"
+    priority: P3
+    title: "Panel Macro"
+    status: missing
+    scope_decision: undecided
+    size: S
+    impact_layers: [shared, web]
+    depends_on: [CF-F-049]
+    evidence:
+      - "packages/shared/src/document.ts:32-48"
+    implemented: []
+    gaps:
+      - "커스터마이즈 패널 텍스트 블록 매크로 전무"
+    repo_refs: []
+
+  - key: CF-F-070
+    orig_id: F-070
+    group: F
+    category: "D.매크로"
+    priority: P3
+    title: "Livesearch Macro"
+    status: missing
+    scope_decision: undecided
+    size: S
+    impact_layers: [shared, web]
+    depends_on: [CF-F-049, CF-F-094]
+    evidence:
+      - "packages/shared/src/document.ts:32-48"
+    implemented: []
+    gaps:
+      - "페이지 내 라이브 검색창 삽입 매크로 전무"
+    repo_refs: []
+
+  - key: CF-F-071
+    orig_id: F-071
+    group: F
+    category: "D.매크로"
+    priority: P3
+    title: "Network Macro"
+    status: missing
+    scope_decision: undecided
+    size: S
+    impact_layers: [shared, web]
+    depends_on: [CF-F-049, CF-F-082]
+    evidence:
+      - "packages/shared/src/document.ts:32-48"
+    implemented: []
+    gaps:
+      - "네트워크 활동 목록 표시 매크로 전무"
+    repo_refs: []
+
+  - key: CF-F-072
+    orig_id: F-072
+    group: F
+    category: "D.매크로"
+    priority: P3
+    title: "JIRA Issue Macro"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-049, CF-N-23]
+    evidence:
+      - "apps/api/src/app.module.ts"
+    implemented: []
+    gaps:
+      - "이슈 트래커(Jira) 연동 및 페이지 내 이슈 생성·표시 매크로 전무"
+    repo_refs: []
+
+  - key: CF-F-073
+    orig_id: F-073
+    group: F
+    category: "D.매크로"
+    priority: P3
+    title: "JIRA Chart Macro"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-072, CF-F-063]
+    evidence:
+      - "apps/api/src/app.module.ts"
+    implemented: []
+    gaps:
+      - "연동 이슈 데이터 차트 표시 매크로 전무"
+    repo_refs: []
+
+  # ============================================================
+  # 1. 기능 요구사항 — E. 프로필·설정 (CF-F-074 ~ CF-F-081)
+  # ============================================================
+  - key: CF-F-074
+    orig_id: F-074
+    group: F
+    category: "E.프로필·설정"
+    priority: P1
+    title: "프로필 영역"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [api, web]
+    depends_on: [CF-F-075, CF-F-030, CF-F-039, CF-F-082, CF-F-090]
+    evidence:
+      - "apps/web/src/App.tsx:56-93"
+      - "apps/web/src/layout/AppLayout.tsx:174-184"
+    implemented: []
+    gaps:
+      - "프로필 화면 및 6개 탭(Profile/Network/Favorites/Watches/Drafts/Settings) 전무"
+    repo_refs: []
+
+  - key: CF-F-075
+    orig_id: F-075
+    group: F
+    category: "E.프로필·설정"
+    priority: P1
+    title: "프로필 조회·수정"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-074]
+    evidence:
+      - "apps/api/src/db/schema.ts:30-59"
+      - "apps/api/src/auth/auth.module.ts:103-107"
+      - "apps/api/src/users/users.module.ts:23-98"
+    implemented: []
+    gaps:
+      - "Phone/IM/Website/About Me/Position/Department/Location 컬럼 및 본인 프로필 수정 API/UI 전무"
+    repo_refs: []
+
+  - key: CF-F-076
+    orig_id: F-076
+    group: F
+    category: "E.프로필·설정"
+    priority: P1
+    title: "프로필 이미지"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-074]
+    evidence:
+      - "apps/api/src/db/schema.ts:30-59"
+      - "apps/api/src/users/users.module.ts"
+    implemented: []
+    gaps:
+      - "아바타 컬럼, 업로드 API, 기본 아바타 렌더링, Picture 메뉴 전무"
+    repo_refs: []
+
+  - key: CF-F-077
+    orig_id: F-077
+    group: F
+    category: "E.프로필·설정"
+    priority: P1
+    title: "패스워드 변경"
+    status: met
+    scope_decision: in_scope
+    size: none
+    impact_layers: []
+    depends_on: [CF-F-107]
+    evidence:
+      - "apps/api/src/auth/auth.module.ts:195-210"
+      - "apps/api/src/users/users.service.ts:551-572"
+      - "apps/web/src/pages/ChangePasswordPage.tsx:26-138"
+      - "apps/web/src/layout/AppLayout.tsx:180"
+    implemented:
+      - "로컬 계정 현재/신규 비밀번호 변경, 정책 강도 검증, 변경 시 전체 세션·편집연결·API토큰 파기"
+      - "외부 인증(OIDC, passwordHash=null) 계정 UI 숨김·직접접근 안내·API 차단"
+    gaps: []
+    repo_refs: []
+
+  - key: CF-F-078
+    orig_id: F-078
+    group: F
+    category: "E.프로필·설정"
+    priority: P1
+    title: "사용자 환경설정"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-074, CF-F-081, CF-N-19]
+    evidence:
+      - "apps/web/src/App.tsx:69"
+      - "apps/web/src/layout/AppLayout.tsx:55-108"
+    implemented: []
+    gaps:
+      - "Site Homepage, Language, Time Zone, Keyboard Shortcuts 토글, 텍스트 선택 옵션 패널 설정 전무"
+    repo_refs: []
+
+  - key: CF-F-079
+    orig_id: F-079
+    group: F
+    category: "E.프로필·설정"
+    priority: P1
+    title: "이메일 알림 설정"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-090, CF-F-115]
+    evidence:
+      - "apps/api/src/mail/mention-mail.service.ts:26-44"
+      - "apps/api/src/db/schema.ts:289-312"
+    implemented: []
+    gaps:
+      - "사용자별 Autowatch, 데일리 리포트, 블로그·네트워크·팔로워 이메일 구독 설정 전무"
+    repo_refs: []
+
+  - key: CF-F-080
+    orig_id: F-080
+    group: F
+    category: "E.프로필·설정"
+    priority: P3
+    title: "에디터 설정"
+    status: missing
+    scope_decision: undecided
+    size: S
+    impact_layers: [db, shared, web]
+    depends_on: [CF-F-032, CF-F-078]
+    evidence:
+      - "apps/web/src/components/extensions.ts:148-165"
+    implemented: []
+    gaps:
+      - "사용자별 Disable Autocomplete / Disable Autoformatting 설정 전무"
+    repo_refs: []
+
+  - key: CF-F-081
+    orig_id: F-081
+    group: F
+    category: "E.프로필·설정"
+    priority: P1
+    title: "다국어·시간대"
+    status: missing
+    scope_decision: out_of_scope
+    size: L
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-078]
+    evidence:
+      - "apps/web/index.html:2"
+      - "apps/api/src/mail/domain/compose.ts:19-82"
+      - "apps/web/src/pages/ChatPage.tsx:33"
+    implemented: []
+    gaps:
+      - "한국어 하드코딩, i18n 리소스 전환 및 사용자별 시간대 표시·알림 설정 전무"
+    repo_refs: ["docs/scope-definition.md:108"]
+
+  # ============================================================
+  # 1. 기능 요구사항 — F. 협업 (CF-F-082 ~ CF-F-093)
+  # ============================================================
+  - key: CF-F-082
+    orig_id: F-082
+    group: F
+    category: "F.협업"
+    priority: P2
+    title: "활동 스트림(Network)"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-083, CF-F-093]
+    evidence:
+      - "apps/api/src/db/schema.ts"
+      - "apps/web/src/App.tsx"
+    implemented: []
+    gaps:
+      - "팔로우 사용자 최근 활동 피드 모델·API·UI 전무"
+    repo_refs: []
+
+  - key: CF-F-083
+    orig_id: F-083
+    group: F
+    category: "F.협업"
+    priority: P2
+    title: "팔로우 / 팔로워"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-074, CF-F-103]
+    evidence:
+      - "apps/api/src/db/schema.ts"
+      - "apps/web/src/App.tsx"
+    implemented: []
+    gaps:
+      - "Follow/Unfollow, Following·Follower 목록, 내 네트워크 현황 화면 전무"
+    repo_refs: []
+
+  - key: CF-F-084
+    orig_id: F-084
+    group: F
+    category: "F.협업"
+    priority: P1
+    title: "Like"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [db, shared, api, web]
+    depends_on: []
+    evidence:
+      - "apps/api/src/db/schema.ts"
+      - "apps/web/src/pages/PageViewPage.tsx"
+      - "apps/web/src/components/Comments.tsx"
+    implemented: []
+    gaps:
+      - "페이지·블로그·코멘트 좋아요 등록/취소 및 카운트 표시 전무"
+    repo_refs: []
+
+  - key: CF-F-085
+    orig_id: F-085
+    group: F
+    category: "F.협업"
+    priority: P2
+    title: "인기(Popular) 콘텐츠"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [api, web]
+    depends_on: [CF-F-084, CF-F-093]
+    evidence:
+      - "apps/api/src/pages/pages.service.ts"
+      - "apps/web/src/pages/SpacesPage.tsx"
+    implemented: []
+    gaps:
+      - "Like·활동 기반 인기 페이지 집계 및 대시보드 노출 전무"
+    repo_refs: []
+
+  - key: CF-F-086
+    orig_id: F-086
+    group: F
+    category: "F.협업"
+    priority: P1
+    title: "맨션(Mention)"
+    status: partial
+    scope_decision: in_scope
+    size: M
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-032, CF-F-092, CF-F-115]
+    evidence:
+      - "apps/api/src/notifications/domain/mention.ts:17-53"
+      - "apps/api/src/notifications/notifications.service.ts:116-168"
+      - "apps/api/src/mail/mention-mail.service.ts:26-63"
+      - "apps/api/src/pages/domain/makers.ts"
+    implemented:
+      - "페이지(단독·실시간)·댓글 내 @username 정규식 추출, 권한 필터링, 인앱 알림 및 사내 메일 발송"
+    gaps:
+      - "에디터 내 @ 사용자명 자동완성 팝업 및 + 메뉴 User mention 삽입 UI 부재"
+    repo_refs: []
+
+  - key: CF-F-087
+    orig_id: F-087
+    group: F
+    category: "F.협업"
+    priority: P2
+    title: "페이지 공유"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-092, CF-F-115]
+    evidence:
+      - "apps/web/src/pages/PageViewPage.tsx:182-193"
+    implemented: []
+    gaps:
+      - "특정 사용자 대상 페이지 공유(링크/메일/알림) API 및 UI 전무"
+    repo_refs: []
+
+  - key: CF-F-088
+    orig_id: F-088
+    group: F
+    category: "F.협업"
+    priority: P2
+    title: "인라인 코멘트"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [db, shared, api, web]
+    depends_on: []
+    evidence:
+      - "apps/api/src/db/schema.ts:244-258"
+      - "apps/web/src/components/Comments.tsx"
+    implemented: []
+    gaps:
+      - "본문 텍스트 드래그 범위 지정 인라인 코멘트 및 Resolve 숨김 기능 전무"
+    repo_refs: []
+
+  - key: CF-F-089
+    orig_id: F-089
+    group: F
+    category: "F.협업"
+    priority: P1
+    title: "페이지 코멘트"
+    status: partial
+    scope_decision: in_scope
+    size: S
+    impact_layers: [web]
+    depends_on: [CF-F-086]
+    evidence:
+      - "apps/api/src/comments/comments.service.ts:46-117"
+      - "apps/web/src/components/Comments.tsx:23-143"
+      - "apps/web/src/components/formatActions.ts:158"
+    implemented:
+      - "페이지 하단 댓글 작성·삭제, 1단계 중첩 대댓글, Rich Text 에디터(Bold/Italic/Code/List/Link, Ctrl+U)"
+    gaps:
+      - "댓글 툴바(COMPACT_TOOLBAR)에 Underline 버튼 미노출"
+      - "댓글 수정 API는 존재하나 Comments.tsx 수정 UI 미노출"
+      - "@mentions 자동완성 UI 부재"
+    repo_refs: []
+
+  - key: CF-F-090
+    orig_id: F-090
+    group: F
+    category: "F.협업"
+    priority: P1
+    title: "Watch"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-079, CF-F-092]
+    evidence:
+      - "packages/shared/src/constants.ts:307"
+      - "apps/api/src/notifications/notifications.service.ts:122"
+    implemented: []
+    gaps:
+      - "페이지·블로그·스페이스 Watch 등록 및 수정/삭제/첨부/코멘트 4종 이벤트 알림 전무"
+    repo_refs: []
+
+  - key: CF-F-091
+    orig_id: F-091
+    group: F
+    category: "F.협업"
+    priority: P2
+    title: "Watcher 관리"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-090]
+    evidence:
+      - "apps/api/src/pages/pages.module.ts"
+      - "apps/api/src/spaces/spaces.module.ts"
+    implemented: []
+    gaps:
+      - "관리 권한 보유자의 페이지·스페이스 Manage Watchers 추가/삭제 전무"
+    repo_refs: []
+
+  - key: CF-F-092
+    orig_id: F-092
+    group: F
+    category: "F.협업"
+    priority: P1
+    title: "워크박스(알림센터)"
+    status: partial
+    scope_decision: in_scope
+    size: M
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-087, CF-F-090, CF-F-036]
+    evidence:
+      - "apps/web/src/components/NotificationBell.tsx:28-129"
+      - "apps/web/src/pages/NotificationsPage.tsx:16-81"
+      - "apps/web/src/components/NotificationText.tsx:39-43"
+      - "apps/api/src/notifications/notifications.module.ts:18-41"
+    implemented:
+      - "전 화면 상단 알림 벨·미읽음 카운트·최근 5건 드롭다운·알림함 페이지·개별/전체 읽음·해당 페이지 바로 열기"
+    gaps:
+      - "알림 유형이 mention 및 관리자 계정복구 요청으로 한정(워치·공유·태스크 알림 부재)"
+      - "알림 센터 내 댓글 즉시 답장 기능 부재"
+    repo_refs: []
+
+  - key: CF-F-093
+    orig_id: F-093
+    group: F
+    category: "F.협업"
+    priority: P1
+    title: "대시보드"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [api, web]
+    depends_on: [CF-F-037, CF-F-078, CF-F-082, CF-F-085]
+    evidence:
+      - "apps/web/src/App.tsx:69"
+      - "apps/web/src/pages/SpacesPage.tsx:1-107"
+    implemented: []
+    gaps:
+      - "로그인 홈이 SpacesPage로 고정되며 최근 활동·Popular·내 태스크·최근 변경 위젯 및 홈 선택 전무"
+    repo_refs: []
+
+  # ============================================================
+  # 1. 기능 요구사항 — G. 검색 (CF-F-094 ~ CF-F-103)
+  # ============================================================
+  - key: CF-F-094
+    orig_id: F-094
+    group: F
+    category: "G.검색"
+    priority: P1
+    title: "Quick Search"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [api, web]
+    depends_on: [CF-N-19]
+    evidence:
+      - "apps/web/src/layout/AppLayout.tsx:98-185"
+      - "apps/web/src/pages/SearchPage.tsx:12"
+    implemented: []
+    gaps:
+      - "전 화면 상단 검색 입력 필드, '/' 키 포커스 단축키, 즉석 통합 검색 결과 전무"
+    repo_refs: []
+
+  - key: CF-F-095
+    orig_id: F-095
+    group: F
+    category: "G.검색"
+    priority: P1
+    title: "Full Search"
+    status: partial
+    scope_decision: in_scope
+    size: L
+    impact_layers: [db, api, web]
+    depends_on: [CF-F-096, CF-F-103]
+    evidence:
+      - "apps/api/src/search/search.service.ts:28-74"
+      - "apps/web/src/pages/SearchPage.tsx:14-85"
+      - "apps/api/drizzle/0003_content.sql:48-53"
+    implemented:
+      - "전체 열람 가능 스페이스 대상 페이지 제목·본문 평문 검색 및 120자 스니펫 결과 페이지"
+    gaps:
+      - "메일·프로파일·첨부파일·댓글·스페이스 자체는 검색 대상 외"
+    repo_refs: []
+
+  - key: CF-F-096
+    orig_id: F-096
+    group: F
+    category: "G.검색"
+    priority: P1
+    title: "첨부 파일 내용 검색"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [db, api, web, deploy]
+    depends_on: [CF-F-045, CF-I-14]
+    evidence:
+      - "apps/api/src/search/search.service.ts:43-62"
+      - "apps/api/src/attachments/attachments.service.ts:68-107"
+    implemented: []
+    gaps:
+      - "Word/Excel/Text/PDF/PowerPoint/HTML 첨부 내용 검색 전무(F-045 색인 부재)"
+    repo_refs: ["docs/guide/장애대응가이드.md:308"]
+
+  - key: CF-F-097
+    orig_id: F-097
+    group: F
+    category: "G.검색"
+    priority: P2
+    title: "검색 필터"
+    status: partial
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-095]
+    evidence:
+      - "packages/shared/src/schemas.ts:346-350"
+      - "apps/api/src/v1/v1-search.controller.ts:27-35"
+      - "apps/api/src/search/search.service.ts:56-58"
+      - "apps/web/src/pages/SearchPage.tsx:28-59"
+    implemented:
+      - "내부 API spaceId 필터, 공개 API v1 space/createdBy/updatedBy 필터"
+    gaps:
+      - "웹 SearchPage 필터 UI 부재"
+      - "Last modified(기간) 및 Of type(문서 타입) 필터 API/UI 부재"
+    repo_refs: []
+
+  - key: CF-F-098
+    orig_id: F-098
+    group: F
+    category: "G.검색"
+    priority: P2
+    title: "검색 질의 언어(CQL 상당)"
+    status: missing
+    scope_decision: out_of_scope
+    size: L
+    impact_layers: [shared, api, web, deploy]
+    depends_on: [CF-I-09]
+    evidence:
+      - "apps/api/src/search/search.service.ts:30-59"
+    implemented: []
+    gaps:
+      - "Label/Contributor/Creator/Mentioning/In space/With title/Of type CQL 필드 질의 파서 전무"
+    repo_refs: ["docs/scope-definition.md:110"]
+
+  - key: CF-F-099
+    orig_id: F-099
+    group: F
+    category: "G.검색"
+    priority: P1
+    title: "검색 연산자"
+    status: missing
+    scope_decision: out_of_scope
+    size: L
+    impact_layers: [api, deploy]
+    depends_on: [CF-I-09]
+    evidence:
+      - "apps/api/src/common/like.ts:5-7"
+      - "apps/api/src/search/search.service.ts:30-59"
+    implemented: []
+    gaps:
+      - "단일 리터럴 ILIKE만 수행하며 구문/OR/AND/NOT/()/와일드카드/근접/TO/Fuzzy 연산자 10종 전무"
+    repo_refs: ["docs/scope-definition.md:110"]
+
+  - key: CF-F-100
+    orig_id: F-100
+    group: F
+    category: "G.검색"
+    priority: P1
+    title: "권한 반영 검색"
+    status: partial
+    scope_decision: in_scope
+    size: M
+    impact_layers: [api]
+    depends_on: [CF-F-012, CF-F-031, CF-N-09]
+    evidence:
+      - "apps/api/src/search/search.service.ts:31-55"
+      - "apps/api/src/labels/labels.service.ts:81-94"
+    implemented:
+      - "SQL WHERE 절에서 스페이스 권한(admin/Crew/personal 소유자) 직접 강제"
+    gaps:
+      - "페이지 제한(F-031) 및 아카이브 상태 필터 부재"
+    repo_refs: []
+
+  - key: CF-F-101
+    orig_id: F-101
+    group: F
+    category: "G.검색"
+    priority: P1
+    title: "아카이브·삭제 콘텐츠 검색 정책"
+    status: partial
+    scope_decision: undecided
+    size: S
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-012]
+    evidence:
+      - "apps/api/src/search/search.service.ts:51-59"
+      - "apps/api/src/labels/labels.service.ts:86-87"
+    implemented:
+      - "휴지통(deleted_at IS NOT NULL) 및 영구삭제 페이지·스페이스 완전 제외"
+    gaps:
+      - "중지(아카이브 상당) 스페이스 기본 검색 제외 및 '아카이브 포함' 옵션 부재"
+    repo_refs: []
+
+  - key: CF-F-102
+    orig_id: F-102
+    group: F
+    category: "G.검색"
+    priority: P1
+    title: "색인 운영"
+    status: partial
+    scope_decision: in_scope
+    size: S
+    impact_layers: [api, web]
+    depends_on: [CF-F-012, CF-I-10]
+    evidence:
+      - "apps/api/src/pages/pages.service.ts:152-303"
+      - "apps/api/src/pages/pages.service.ts:505-520"
+      - "apps/api/src/cli/reindex.ts:14-38"
+      - "apps/api/drizzle/0003_content.sql:46-53"
+    implemented:
+      - "저장 트랜잭션 내 search_text 동기 갱신, 실시간 권한 조인, 전체 재색인 CLI(pnpm search:reindex)"
+    gaps:
+      - "PagesService.reindexAll 관리자 UI/API 미노출"
+      - "아카이브 전환 반영 부재 및 한글 2글자 GIN 인덱스 미적용"
+    repo_refs: []
+
+  - key: CF-F-103
+    orig_id: F-103
+    group: F
+    category: "G.검색"
+    priority: P2
+    title: "People Directory"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [api, web]
+    depends_on: [CF-F-074, CF-F-075, CF-F-083]
+    evidence:
+      - "apps/web/src/App.tsx:56-93"
+      - "apps/api/src/chat/chat.service.ts:346-355"
+    implemented: []
+    gaps:
+      - "일반 사용자용 People Directory 검색·목록 및 사용자 Profile/Network 조회 화면 전무"
+    repo_refs: []
+
+  # ============================================================
+  # 1. 기능 요구사항 — H. 관리·운영 (CF-F-104 ~ CF-F-117)
+  # ============================================================
+  - key: CF-F-104
+    orig_id: F-104
+    group: F
+    category: "H.관리·운영"
+    priority: P1
+    title: "사용자 관리"
+    status: partial
+    scope_decision: in_scope
+    size: M
+    impact_layers: [shared, api, web]
+    depends_on: []
+    evidence:
+      - "apps/api/src/users/users.module.ts:31-98"
+      - "apps/api/src/users/users.service.ts:137-155"
+      - "apps/web/src/pages/admin/AdminUsersPage.tsx:222-395"
+    implemented:
+      - "계정 생성 API, 승인, 잠금 해제, 정지/해제, 세션 종료, 임시 비밀번호 초기화, 역할·위임 변경, 검색·상태필터·페이지네이션"
+    gaps:
+      - "사용자 기본정보(이름·이메일) 수정 API/UI 부재"
+      - "정렬 기준 선택, 대량 등록/임포트, AdminUsersPage 신규 생성 폼 부재"
+    repo_refs: []
+
+  - key: CF-F-105
+    orig_id: F-105
+    group: F
+    category: "H.관리·운영"
+    priority: P1
+    title: "그룹·부서 관리"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-006, CF-F-031, CF-F-107]
+    evidence:
+      - "apps/api/src/db/schema.ts:146-159"
+      - "apps/api/src/auth/domain/claims.ts:17-43"
+    implemented: []
+    gaps:
+      - "그룹/부서 엔티티, 사용자-그룹 소속 관리, 그룹 단위 스페이스·페이지 권한 부여 전무(OIDC groups->전역역할 매핑만 존재)"
+    repo_refs: []
+
+  - key: CF-F-106
+    orig_id: F-106
+    group: F
+    category: "H.관리·운영"
+    priority: P1
+    title: "전역 권한 체계"
+    status: partial
+    scope_decision: in_scope
+    size: M
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-006]
+    evidence:
+      - "packages/shared/src/constants.ts:7-30"
+      - "packages/shared/src/permissions.ts:20-279"
+      - "apps/api/src/auth/auth.guard.ts:69-129"
+    implemented:
+      - "전역 3계층(root/admin/member) + 스페이스 역할(owner/editor/viewer), 16종 Action, DELEGATION 위임표, 단일 순수 판정 함수"
+    gaps:
+      - "익명(Anonymous) 접근 역할 부재(전 경로 로그인 필수)"
+      - "권한 진단 도구(Permission Inspector) UI/API 부재"
+    repo_refs: []
+
+  - key: CF-F-107
+    orig_id: F-107
+    group: F
+    category: "H.관리·운영"
+    priority: P1
+    title: "외부 인증 연동"
+    status: partial
+    scope_decision: deferred
+    size: L
+    impact_layers: [shared, api, deploy]
+    depends_on: [CF-I-18, CF-F-105]
+    evidence:
+      - "apps/api/src/auth/oidc/http.provider.ts:17-101"
+      - "apps/api/src/auth/auth.service.ts:200-325"
+      - "apps/api/src/auth/domain/claims.ts:17-43"
+    implemented:
+      - "OIDC Authorization Code + PKCE SSO, Discovery/JWKS 검증, JIT 계정 자동 프로비저닝 및 역할 동기화"
+    gaps:
+      - "LDAP / AD 직접 인증 연동 및 SAML 2.0 미구현"
+      - "주기/배치(SCIM 등) 계정 동기화 미구현"
+      - "사내 실 IdP 실연동 검증 미완료(모의 OIDC 검증만 완료)"
+    repo_refs: ["CLAUDE.md:104"]
+
+  - key: CF-F-108
+    orig_id: F-108
+    group: F
+    category: "H.관리·운영"
+    priority: P2
+    title: "라이선스/사용자 수 정책"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-106]
+    evidence:
+      - "packages/shared/src/policy.ts"
+      - "apps/api/src/users/users.service.ts"
+    implemented: []
+    gaps:
+      - "라이선스 사용자 수 상한, 초과 차단 정책, 비라이선스 익명 접근 범위 전무"
+    repo_refs: []
+
+  - key: CF-F-109
+    orig_id: F-109
+    group: F
+    category: "H.관리·운영"
+    priority: P1
+    title: "사이트 기본 설정"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-081, CF-F-008]
+    evidence:
+      - "apps/web/src/layout/AppLayout.tsx:136"
+      - "packages/shared/src/env.ts:190-200"
+      - "apps/web/src/pages/admin/AdminPolicyPage.tsx"
+    implemented: []
+    gaps:
+      - "사이트 이름·로고 하드코딩, 회원가입/초대 정책 토글, 기본 언어·시간대·테마 설정 전무(WF_PUBLIC_URL 환경변수만 존재)"
+    repo_refs: []
+
+  - key: CF-F-110
+    orig_id: F-110
+    group: F
+    category: "H.관리·운영"
+    priority: P2
+    title: "전역 콘텐츠 관리"
+    status: partial
+    scope_decision: undecided
+    size: M
+    impact_layers: [api, web]
+    depends_on: [CF-F-025, CF-F-028]
+    evidence:
+      - "apps/web/src/pages/admin/AdminSpacesPage.tsx:31-318"
+      - "apps/web/src/pages/TrashPage.tsx"
+      - "apps/api/src/cli/trash-purge.ts:28-140"
+    implemented:
+      - "관리자 전체 스페이스·분류 관리, 휴지통 복원, 만료 휴지통·고아 첨부·미사용 라벨 정리"
+    gaps:
+      - "전체 페이지·라벨·첨부파일 통합 관리 UI, 스팸 정리, 대량 이동/삭제 부재"
+    repo_refs: []
+
+  - key: CF-F-111
+    orig_id: F-111
+    group: F
+    category: "H.관리·운영"
+    priority: P1
+    title: "감사·접속 로그"
+    status: partial
+    scope_decision: in_scope
+    size: M
+    impact_layers: [shared, api]
+    depends_on: [CF-N-22]
+    evidence:
+      - "apps/api/src/audit/audit.service.ts:62-126"
+      - "apps/api/drizzle/0005_audit_retention.sql:12-25"
+      - "packages/shared/src/constants.ts:40-112"
+      - "apps/web/src/pages/admin/AdminAuditPage.tsx"
+      - "apps/api/src/common/domain/access-log.ts:39-61"
+    implemented:
+      - "append-only 65종 감사로그(인증·권한·다운로드·내보내기·삭제), 3단계 조절, 보존 정리 CLI, 관리 조회 UI, JSON 접속 로그"
+    gaps:
+      - "일반 문서 열람(GET /api/pages/:id) DB 감사로그(audit_events) 미기록"
+      - "앱 접속 로그에 라우트 틀(/api/pages/:id)만 남아 특정 문서 UUID 식별 불가(nginx $uri에만 기록)"
+    repo_refs: []
+
+  - key: CF-F-112
+    orig_id: F-112
+    group: F
+    category: "H.관리·운영"
+    priority: P1
+    title: "백업·복원"
+    status: partial
+    scope_decision: in_scope
+    size: L
+    impact_layers: [api, deploy, ops]
+    depends_on: [CF-N-07, CF-N-16, CF-I-22]
+    evidence:
+      - "scripts/backup-create.ts:30-83"
+      - "scripts/backup-restore.ts:50-175"
+      - "docs/P5_검증기록_Release.md:144-198"
+    implemented:
+      - "DB(pg_dump -Fc) + 첨부(tar) 백업·체크섬·행수 대조 복원 CLI 및 복구 리허설 검증"
+    gaps:
+      - "콘텐츠 이관 포맷(Full Export XML) 미구현"
+      - "관리자 UI 및 자동 백업 스케줄러 부재"
+    repo_refs: ["docs/scope-definition.md:105"]
+
+  - key: CF-F-113
+    orig_id: F-113
+    group: F
+    category: "H.관리·운영"
+    priority: P3
+    title: "플러그인/확장 관리"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [shared, api, web]
+    depends_on: [CF-F-008, CF-F-049]
+    evidence:
+      - "apps/api/src/app.module.ts"
+    implemented: []
+    gaps:
+      - "테마·매크로 플러그인 설치·활성·비활성·제거 및 권한 격리 아키텍처 전무"
+    repo_refs: []
+
+  - key: CF-F-114
+    orig_id: F-114
+    group: F
+    category: "H.관리·운영"
+    priority: P2
+    title: "공지·유지보수 모드"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [shared, api, web, deploy]
+    depends_on: []
+    evidence:
+      - "apps/web/src/layout/AppLayout.tsx"
+      - "packages/shared/src/constants.ts:330"
+    implemented: []
+    gaps:
+      - "전역 공지 배너, 점검 모드 진입·차단, 서비스 안내 페이지 전무"
+    repo_refs: []
+
+  - key: CF-F-115
+    orig_id: F-115
+    group: F
+    category: "H.관리·운영"
+    priority: P1
+    title: "SMTP 메일 설정"
+    status: partial
+    scope_decision: deferred
+    size: M
+    impact_layers: [shared, api, deploy]
+    depends_on: [CF-I-17, CF-I-15]
+    evidence:
+      - "apps/api/src/mail/http.sender.ts:19-50"
+      - "apps/api/src/mail/domain/request.ts:4-63"
+      - "apps/api/src/cli/mail-test.ts"
+      - "packages/shared/src/env.ts:151-189"
+    implemented:
+      - "사내 HTTP 메일 API 어댑터, .env 기동 검증, 시험 발송 CLI(mail:test), 발송 감사로그"
+    gaps:
+      - "SMTP 프로토콜 미지원(HTTP API 전용)"
+      - "발송 큐 및 자동 재시도 미구현(단발 비동기 호출)"
+      - "수신 도메인 제한 정책 및 관리자 UI 설정 부재"
+    repo_refs: ["CLAUDE.md:111"]
+
+  - key: CF-F-116
+    orig_id: F-116
+    group: F
+    category: "H.관리·운영"
+    priority: P3
+    title: "커스텀 CSS/스크립트"
+    status: missing
+    scope_decision: out_of_scope
+    size: M
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-N-10]
+    evidence:
+      - "apps/api/src/main.ts:40-49"
+      - "apps/web/src/styles.css"
+    implemented: []
+    gaps:
+      - "사이트·스페이스 단위 커스텀 CSS/스크립트 주입 기능 전무(보안상 CSP로 원천 차단)"
+    repo_refs: []
+
+  - key: CF-F-117
+    orig_id: F-117
+    group: F
+    category: "H.관리·운영"
+    priority: P2
+    title: "REST API"
+    status: met
+    scope_decision: in_scope
+    size: none
+    impact_layers: []
+    depends_on: [CF-N-24]
+    evidence:
+      - "apps/api/src/v1/v1.module.ts:24-30"
+      - "apps/api/src/v1/v1-openapi.controller.ts:15-37"
+      - "packages/shared/src/v1-spec.ts:212-383"
+      - "apps/api/src/api-tokens/api-tokens.service.ts:59-262"
+    implemented:
+      - "75개 OpenAPI 3.1 오퍼레이션(페이지·스페이스·검색·사용자·댓글·라벨·첨부·템플릿·휴지통·알림·채팅)"
+      - "HS256 JWT Bearer 토큰 발급·폐기, read/write/admin 스코프, 토큰별 속도 제한, 감사로그 jti 기록"
+    gaps: []
+    repo_refs: []
+
+  # ============================================================
+  # 2. 비기능 요구사항 (CF-N-01 ~ CF-N-24)
+  # ============================================================
+  - key: CF-N-01
+    orig_id: N-01
+    group: N
+    category: "성능"
+    priority: P1
+    title: "페이지 응답"
+    status: partial
+    scope_decision: deferred
+    size: S
+    impact_layers: [ops, docs]
+    depends_on: [CF-I-02]
+    evidence:
+      - "scripts/load-test.ts:19-82"
+      - "docs/P5_검증기록_Release.md:208-221"
+      - "docs/P3_검증기록_Content.md:57-66"
+      - "docs/P13_검증기록_Readiness.md:45-64"
+    implemented:
+      - "동시 50세션 검색 p95 602ms(<3초), 5만 건 단독 검색 p95 66ms, 로그인 폭주 중 읽기 p95 182ms 실측"
+    gaps:
+      - "일반 페이지 단건 열람(GET /api/pages/:id) 및 에디터 저장(쓰기·collab flush) 부하 실측 미수행"
+    repo_refs: ["CLAUDE.md:107"]
+
+  - key: CF-N-02
+    orig_id: N-02
+    group: N
+    category: "성능"
+    priority: P1
+    title: "에디터"
+    status: met
+    scope_decision: in_scope
+    size: none
+    impact_layers: []
+    depends_on: [CF-I-06]
+    evidence:
+      - "apps/api/src/pages/collab/collab.gateway.ts:829-1020"
+      - "apps/web/src/pages/PageEditorPage.tsx:125-156"
+      - "apps/api/src/pages/domain/gate.ts:40-87"
+      - "docs/P9_검증기록_Gate.md:59-67"
+    implemented:
+      - "실시간 본문(유휴 5초)·제목 자동 저장, Yjs CRDT delta 동기화"
+      - "노드 5만·깊이 64·프레임 16MiB 상한, 1,000문단 기준 1글자 관문 비용 0.06ms 실측"
+    gaps: []
+    repo_refs: []
+
+  - key: CF-N-03
+    orig_id: N-03
+    group: N
+    category: "성능"
+    priority: P1
+    title: "첨부 처리"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [api, web, deploy]
+    depends_on: [CF-F-041, CF-F-044, CF-I-12, CF-I-15]
+    evidence:
+      - "apps/api/src/attachments/attachments.module.ts:27-72"
+      - "apps/api/src/attachments/storage/local.storage.ts:46-59"
+    implemented: []
+    gaps:
+      - "Multer MemoryStorage 및 Buffer 일괄 읽기/응답으로 스트리밍·분할 업로드 전무"
+      - "첨부 미리보기 비동기 생성 워커 전무"
+    repo_refs: []
+
+  - key: CF-N-04
+    orig_id: N-04
+    group: N
+    category: "확장성"
+    priority: P1
+    title: "계층 분리"
+    status: missing
+    scope_decision: out_of_scope
+    size: L
+    impact_layers: [api, deploy]
+    depends_on: [CF-I-03, CF-I-15, CF-N-06]
+    evidence:
+      - "deploy/compose.yml:22-210"
+      - "apps/api/src/pages/collab/collab.gateway.ts:183-190"
+      - "apps/api/src/chat/chat.hub.ts:7-12"
+      - "apps/api/src/common/revocation.bus.ts:24-25"
+      - "apps/api/src/common/rate-limit.guard.ts:44"
+    implemented: []
+    gaps:
+      - "API+SPA+WS+Sweeper 단일 프로세스 및 단일 PG 결합 구조"
+      - "Yjs 방, ChatHub, RateLimit, RevocationBus, loginSerial, 정책 캐시가 인메모리 상태여서 수평 확장 불가"
+    repo_refs: ["docs/scope-definition.md:27", "docs/설계서_Architecture.md:45-48"]
+
+  - key: CF-N-05
+    orig_id: N-05
+    group: N
+    category: "확장성"
+    priority: P2
+    title: "캐시"
+    status: partial
+    scope_decision: undecided
+    size: L
+    impact_layers: [api, deploy]
+    depends_on: [CF-I-15]
+    evidence:
+      - "apps/api/src/settings/settings.service.ts:26-81"
+      - "apps/api/src/app.module.ts:86-96"
+      - "apps/api/src/auth/auth.guard.ts:52-108"
+    implemented:
+      - "운영 정책 캐시(즉시 무효화), 정적 자산 immutable 캐시, OIDC JWKS 캐시, 매 요청 DB 권한 조회로 즉시 반영"
+    gaps:
+      - "페이지 렌더 캐시, 분산 권한 캐시, 색인 캐시(Redis 등) 미구현"
+    repo_refs: []
+
+  - key: CF-N-06
+    orig_id: N-06
+    group: N
+    category: "가용성"
+    priority: P2
+    title: "이중화"
+    status: missing
+    scope_decision: out_of_scope
+    size: L
+    impact_layers: [api, deploy, ops]
+    depends_on: [CF-N-04, CF-I-03]
+    evidence:
+      - "deploy/compose.yml:22-210"
+      - "deploy/nginx.conf:33"
+    implemented: []
+    gaps:
+      - "단일 nginx·단일 api·단일 postgres 구성, LB 풀·DB 장애조치·검색 클러스터·restart 정책 없음"
+    repo_refs: ["CLAUDE.md:99", "docs/scope-definition.md:27"]
+
+  - key: CF-N-07
+    orig_id: N-07
+    group: N
+    category: "가용성"
+    priority: P1
+    title: "백업/복구"
+    status: partial
+    scope_decision: in_scope
+    size: M
+    impact_layers: [deploy, ops, docs]
+    depends_on: [CF-F-112, CF-I-22]
+    evidence:
+      - "scripts/backup-create.ts:32-81"
+      - "scripts/backup-restore.ts:53-173"
+      - "docs/P5_검증기록_Release.md:144-198"
+      - "docs/guide/운영가이드.md:128-196"
+    implemented:
+      - "DB+첨부 백업·체크섬·행수 검증 복원 스크립트, 정기 리허설 절차 및 실적"
+    gaps:
+      - "RPO·RTO 공식 목표 수치 미확정 및 운영 규모 복원 시간 미측정"
+      - "온라인 백업 중 DB-스토리지 동시 시점 일치(WAL PITR/스냅샷) 미보장"
+    repo_refs: []
+
+  - key: CF-N-08
+    orig_id: N-08
+    group: N
+    category: "보안"
+    priority: P1
+    title: "인증"
+    status: partial
+    scope_decision: in_scope
+    size: M
+    impact_layers: [db, shared, api]
+    depends_on: [CF-F-077]
+    evidence:
+      - "apps/api/src/auth/session-middleware.ts:24-44"
+      - "apps/api/src/auth/auth.guard.ts:96-112"
+      - "apps/api/src/api-tokens/api-tokens.service.ts:71-262"
+      - "packages/shared/src/permissions.ts:297-318"
+    implemented:
+      - "PG 서버측 세션, HS256 JWT 토큰, 비활성/정지 즉시 차단(WS·토큰 포함), 유휴(30분)·절대(12시간) 타임아웃, argon2id·5회 잠금 비밀번호 정책"
+    gaps:
+      - "웹 동시 세션 수 제한 미구현(채팅 WS 5개 제한만 존재)"
+    repo_refs: []
+
+  - key: CF-N-09
+    orig_id: N-09
+    group: N
+    category: "보안"
+    priority: P1
+    title: "인가"
+    status: partial
+    scope_decision: out_of_scope
+    size: L
+    impact_layers: [db, shared, api]
+    depends_on: [CF-F-031, CF-F-046, CF-F-100]
+    evidence:
+      - "packages/shared/src/permissions.ts:103-276"
+      - "apps/api/src/search/search.service.ts:31-63"
+      - "apps/api/src/notifications/notifications.service.ts:144-149"
+    implemented:
+      - "스페이스→첨부 2계층 권한을 단일 순수 함수로 API·검색·내보내기·알림·실시간 편집 전체에 일관 적용"
+    gaps:
+      - "페이지 단위 제한(2번째 계층) 및 미리보기 경로 부재"
+    repo_refs: ["docs/scope-definition.md:107"]
+
+  - key: CF-N-10
+    orig_id: N-10
+    group: N
+    category: "보안"
+    priority: P1
+    title: "XSS/콘텐츠 주입"
+    status: met
+    scope_decision: in_scope
+    size: none
+    impact_layers: []
+    depends_on: [CF-F-116]
+    evidence:
+      - "packages/shared/src/document.ts:33-271"
+      - "apps/api/src/pages/domain/gate.ts:482-542"
+      - "packages/shared/src/html.ts:38-100"
+      - "apps/api/src/main.ts:40-49"
+    implemented:
+      - "HTML 수신 전면 금지 + ProseMirror JSON 화이트리스트·링크/표 CSS 주입 검증 + 실시간 편집 관문"
+      - "HTML 내보내기 이스케이프, 엄격한 CSP, 커스텀 CSS/스크립트 전면 금지"
+    gaps: []
+    repo_refs: []
+
+  - key: CF-N-11
+    orig_id: N-11
+    group: N
+    category: "보안"
+    priority: P1
+    title: "업로드 검증"
+    status: met
+    scope_decision: in_scope
+    size: none
+    impact_layers: []
+    depends_on: [CF-F-041, CF-F-046]
+    evidence:
+      - "apps/api/src/attachments/domain/upload.ts:8-77"
+      - "apps/api/src/attachments/domain/signature.ts:14-60"
+      - "apps/api/src/attachments/storage/local.storage.ts:15-34"
+      - "apps/api/src/attachments/attachments.module.ts:41-66"
+    implemented:
+      - "14종 확장자·MIME·매직바이트 검증, 실행파일·SVG 차단, 3중 용량 제한"
+      - "SHA-256 디스크 격리, RFC 5987 파일명 정규화, nosniff + 서버 프록시 다운로드(AV 스캐너 훅 구비)"
+    gaps: []
+    repo_refs: ["CLAUDE.md:97"]
+
+  - key: CF-N-12
+    orig_id: N-12
+    group: N
+    category: "보안"
+    priority: P1
+    title: "전송/저장"
+    status: partial
+    scope_decision: undecided
+    size: M
+    impact_layers: [api, deploy, ops]
+    depends_on: [CF-I-24]
+    evidence:
+      - "deploy/nginx.conf:33-42"
+      - "deploy/compose.yml:40"
+      - "deploy/entrypoint.sh:8-11"
+      - "apps/api/src/llm/domain/secret.ts:1-73"
+    implemented:
+      - "브라우저↔nginx TLS 1.2/1.3 + HSTS, 사내 CA, 비밀번호·LLM 키 암호화, 개인정보 최소 노출·로그 마스킹"
+    gaps:
+      - "컨테이너 내부 구간(nginx→api, api→postgres) 평문 통신"
+      - "첨부 볼륨 및 백업 파일 저장 암호화 미구현"
+    repo_refs: []
+
+  - key: CF-N-13
+    orig_id: N-13
+    group: N
+    category: "보안"
+    priority: P1
+    title: "취약점 관리"
+    status: partial
+    scope_decision: deferred
+    size: M
+    impact_layers: [deploy, ops, docs]
+    depends_on: [CF-I-20, CF-I-24]
+    evidence:
+      - ".github/workflows/ci.yml:69-116"
+      - "scripts/release-bundle.ts:154-175"
+      - "scripts/check-licenses.ts"
+    implemented:
+      - "CI 상시 pnpm audit·라이선스·외부URL·gitleaks 스캔 및 CycloneDX 1.5 SBOM 생성"
+    gaps:
+      - "컨테이너 이미지 취약점 스캔(Trivy 등), 정기 모의해킹, 보안 패치 SLA 정책 부재"
+    repo_refs: ["CLAUDE.md:108"]
+
+  - key: CF-N-14
+    orig_id: N-14
+    group: N
+    category: "데이터"
+    priority: P1
+    title: "무결성"
+    status: partial
+    scope_decision: undecided
+    size: M
+    impact_layers: [db, shared, api]
+    depends_on: [CF-F-025, CF-F-034]
+    evidence:
+      - "apps/api/src/labels/labels.service.ts:29-74"
+      - "apps/api/src/pages/pages.service.ts:446-478"
+      - "apps/api/drizzle/0002_space_page.sql:10-72"
+    implemented:
+      - "라벨 소문자 정규화·유일성·고아 정리, 스페이스 키·버전번호 유일성, 순환·깊이·하위 삭제 차단"
+    gaps:
+      - "incoming 링크 참조 무결성 추적·처리 정책 부재"
+      - "페이지 Key/slug 또는 동일 부모 내 제목 유일성 제약 부재"
+    repo_refs: []
+
+  - key: CF-N-15
+    orig_id: N-15
+    group: N
+    category: "데이터"
+    priority: P2
+    title: "이력 보존"
+    status: partial
+    scope_decision: undecided
+    size: M
+    impact_layers: [db, shared, api, ops]
+    depends_on: [CF-F-043, CF-F-028, CF-F-111]
+    evidence:
+      - "apps/api/drizzle/0006_constraints.sql:40-47"
+      - "packages/shared/src/policy.ts:23-72"
+      - "apps/api/src/cli/audit-purge.ts"
+      - "apps/api/src/cli/trash-purge.ts"
+    implemented:
+      - "페이지 버전 append-only, 휴지통(30일)·감사로그(365일, 바닥 90일) 보존·정리 배치"
+    gaps:
+      - "파일 버전 보존, 활성 버전 상한, 활성 댓글·채팅 보존 정책 부재"
+    repo_refs: ["CLAUDE.md:130"]
+
+  - key: CF-N-16
+    orig_id: N-16
+    group: N
+    category: "데이터"
+    priority: P1
+    title: "이관 포맷"
+    status: missing
+    scope_decision: out_of_scope
+    size: L
+    impact_layers: [shared, api, ops]
+    depends_on: [CF-F-013, CF-F-112, CF-I-26]
+    evidence:
+      - "docs/scope-definition.md:105"
+      - "scripts/backup-create.ts"
+    implemented: []
+    gaps:
+      - "Full Export XML 스키마 및 Confluence 입출력 이관 포맷 전무"
+    repo_refs: ["docs/scope-definition.md:105"]
+
+  - key: CF-N-17
+    orig_id: N-17
+    group: N
+    category: "품질"
+    priority: P1
+    title: "테스트"
+    status: partial
+    scope_decision: in_scope
+    size: S
+    impact_layers: [api, ops]
+    depends_on: [CF-F-095]
+    evidence:
+      - ".github/workflows/ci.yml:62"
+      - "e2e/playwright.config.ts"
+      - "docs/P21_검증기록_Chat.md:72-73"
+      - "docs/P3_검증기록_Content.md:57-66"
+    implemented:
+      - "권한 회귀·통합 테스트(shared 99.8%, api 96.8%, web 94.1%), 에디터·협업 Playwright E2E 15개 스펙"
+    gaps:
+      - "자동화된 검색 정확도(Precision/Recall/랭킹) 평가셋 부재"
+    repo_refs: []
+
+  - key: CF-N-18
+    orig_id: N-18
+    group: N
+    category: "품질"
+    priority: P2
+    title: "접근성/호환"
+    status: partial
+    scope_decision: out_of_scope
+    size: M
+    impact_layers: [web]
+    depends_on: []
+    evidence:
+      - "apps/web/src/styles.css:50-135"
+      - "apps/web/src/components/FormatToolbar.tsx:130-149"
+      - "e2e/playwright.config.ts:19"
+      - "docs/P17_검증기록_Ui.md:139"
+    implemented:
+      - "키보드 내비게이션, ARIA 랜드마크·roving tabIndex·네이티브 dialog 포커스 트랩"
+    gaps:
+      - "body min-width 1024px 고정으로 태블릿 반응형 미지원(PC 전용 결정)"
+      - "Firefox·Edge 크로스브라우저 자동 검증 미수행(Chromium 단독 E2E)"
+    repo_refs: ["docs/scope-definition.md:109"]
+
+  - key: CF-N-19
+    orig_id: N-19
+    group: N
+    category: "사용성"
+    priority: P2
+    title: "단축키"
+    status: partial
+    scope_decision: undecided
+    size: S
+    impact_layers: [db, shared, web]
+    depends_on: [CF-F-078, CF-F-094]
+    evidence:
+      - "apps/web/src/components/FormatToolbar.tsx:114-127"
+      - "apps/web/src/components/formatActions.ts:62-157"
+      - "apps/web/src/layout/AppLayout.tsx:99-108"
+    implemented:
+      - "Ctrl+K 링크, 서식 단축키(Ctrl+B/I/U 등), Ctrl+[ 사이드바 토글"
+    gaps:
+      - "'/' 검색 이동 단축키 및 사용자별 단축키 on/off 설정 부재"
+    repo_refs: []
+
+  - key: CF-N-20
+    orig_id: N-20
+    group: N
+    category: "사용성"
+    priority: P2
+    title: "온보딩"
+    status: partial
+    scope_decision: undecided
+    size: M
+    impact_layers: [api, web, docs]
+    depends_on: [CF-F-016, CF-F-033]
+    evidence:
+      - "apps/api/src/db/seed.ts:55"
+      - "apps/web/src/pages/SpacePage.tsx:214-224"
+      - "docs/guide/사용자가이드.md"
+    implemented:
+      - "가입 시 개인 스페이스 자동 생성, 템플릿 드롭다운, 사용자 가이드 문서"
+    gaps:
+      - "앱 내 첫 로그인 가이드, 시각적 템플릿 갤러리·기본 시드 템플릿, Word 임포트 안내 부재"
+    repo_refs: []
+
+  - key: CF-N-21
+    orig_id: N-21
+    group: N
+    category: "운영"
+    priority: P1
+    title: "모니터링"
+    status: partial
+    scope_decision: deferred
+    size: M
+    impact_layers: [api, deploy, ops]
+    depends_on: [CF-I-23]
+    evidence:
+      - "apps/api/src/health/health.controller.ts:13-22"
+      - "deploy/Dockerfile:68-69"
+      - "deploy/compose.yml:30-34"
+      - "packages/shared/src/constants.ts:144-205"
+    implemented:
+      - "GET /api/health(DB 점검), 컨테이너 3종 HEALTHCHECK, 구조화 JSON 로그(requestId, LOG_EVENTS)"
+    gaps:
+      - "Prometheus /metrics 등 지표 수집, 에러 추적(Sentry), 장애 알림 채널 부재"
+    repo_refs: ["CLAUDE.md:101"]
+
+  - key: CF-N-22
+    orig_id: N-22
+    group: N
+    category: "운영"
+    priority: P1
+    title: "로그"
+    status: partial
+    scope_decision: deferred
+    size: M
+    impact_layers: [api, deploy, ops]
+    depends_on: [CF-F-111, CF-I-23]
+    evidence:
+      - "apps/api/src/audit/audit.service.ts"
+      - "apps/api/src/common/domain/access-log.ts:39-61"
+      - "deploy/nginx.conf:16-26"
+      - "deploy/compose.yml:15-19"
+    implemented:
+      - "65종 append-only 감사로그, 보존기간 정리, pino·nginx JSON 로그, Docker 로그 순환(20m x 5)"
+    gaps:
+      - "일반 문서 열람 DB 감사로그 및 로그 중앙 수집(Loki/ELK) 부재"
+    repo_refs: ["CLAUDE.md:101"]
+
+  - key: CF-N-23
+    orig_id: N-23
+    group: N
+    category: "연계"
+    priority: P2
+    title: "외부 시스템"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [api, deploy]
+    depends_on: [CF-F-048, CF-F-072, CF-F-107, CF-F-115, CF-I-13, CF-I-17, CF-I-18]
+    evidence:
+      - "apps/api/src/auth/oidc/http.provider.ts"
+      - "apps/api/src/mail/http.sender.ts"
+      - "apps/api/src/llm/openai.client.ts"
+    implemented: []
+    gaps:
+      - "요구 4종(LDAP/AD, SMTP, Office 편집서버, Jira) 모두 미구현(대체로 OIDC·HTTP메일API·vLLM·Public API v1 구현)"
+    repo_refs: []
+
+  - key: CF-N-24
+    orig_id: N-24
+    group: N
+    category: "연계"
+    priority: P2
+    title: "API"
+    status: partial
+    scope_decision: in_scope
+    size: M
+    impact_layers: [db, shared, api, web]
+    depends_on: [CF-F-117, CF-I-15]
+    evidence:
+      - "apps/api/src/v1/v1.module.ts:24-30"
+      - "apps/api/src/api-tokens/api-tokens.service.ts"
+    implemented:
+      - "Public REST API v1(75개 오퍼레이션, OpenAPI 3.1) + JWT 토큰 인증"
+    gaps:
+      - "페이지 변경 이벤트 외부 발송 웹훅(Webhook) 미구현"
+    repo_refs: []
+
+  # ============================================================
+  # 3. 인프라·배포 요구사항 (CF-I-01 ~ CF-I-26)
+  # ============================================================
+  - key: CF-I-01
+    orig_id: I-01
+    group: I
+    category: "서버"
+    priority: P1
+    title: "운영체제"
+    status: met_recommended
+    scope_decision: in_scope
+    size: none
+    impact_layers: []
+    depends_on: []
+    evidence:
+      - "docs/guide/설치및실행가이드.md:69"
+      - "docs/P20_검증기록_Install.md:27-130"
+      - "deploy/Dockerfile:10-41"
+    implemented:
+      - "운영 타깃 RHEL 9.2+(실측 9.6, SELinux Enforcing), 컨테이너 베이스 node:24-bookworm-slim / postgres:17 / nginx:1.27-alpine"
+    gaps: []
+    repo_refs: []
+
+  - key: CF-I-02
+    orig_id: I-02
+    group: I
+    category: "서버"
+    priority: P1
+    title: "서버 사양(안)"
+    status: partial
+    scope_decision: in_scope
+    size: S
+    impact_layers: [docs]
+    depends_on: [CF-N-01, CF-I-25]
+    evidence:
+      - "docs/scope-definition.md:27"
+      - "docs/guide/설치및실행가이드.md:72"
+      - "docs/P13_검증기록_Readiness.md:27"
+    implemented:
+      - "300명 기준 단일 서버 올인원 대안 채택 및 디스크 최소 여유(5GB) 기준 문서화"
+    gaps:
+      - "운영 서버 권장 CPU/RAM 공식 사양표 가이드 누락"
+    repo_refs: []
+
+  - key: CF-I-03
+    orig_id: I-03
+    group: I
+    category: "서버"
+    priority: P1
+    title: "아키텍처"
+    status: partial
+    scope_decision: out_of_scope
+    size: L
+    impact_layers: [api, deploy]
+    depends_on: [CF-N-04, CF-N-06]
+    evidence:
+      - "deploy/compose.yml:22-210"
+      - "deploy/nginx.conf:30-69"
+      - "docs/설계서_Architecture.md:19-48"
+    implemented:
+      - "nginx 리버스 프록시 → 단일 api → 단일 postgres:17 + 로컬 볼륨 + tools 프로필 구성"
+    gaps:
+      - "앱 다중화, OpenSearch, 외부 스토리지, Redis, 상시 워커 미분리(폐쇄망 표면 최소화 결정)"
+    repo_refs: ["docs/설계서_Architecture.md:19-48"]
+
+  - key: CF-I-04
+    orig_id: I-04
+    group: I
+    category: "런타임"
+    priority: P1
+    title: "애플리케이션 런타임"
+    status: met_alt
+    scope_decision: in_scope
+    size: none
+    impact_layers: []
+    depends_on: []
+    evidence:
+      - "package.json:9-10"
+      - "apps/api/package.json:20-23"
+      - "deploy/Dockerfile:10-41"
+    implemented:
+      - "대안 채택: Node.js 24 + TypeScript 5.9 + NestJS 12 + Express 5 (shared 단일 계약 공유)"
+    gaps: []
+    repo_refs: []
+
+  - key: CF-I-05
+    orig_id: I-05
+    group: I
+    category: "런타임"
+    priority: P1
+    title: "프론트엔드"
+    status: met_recommended
+    scope_decision: in_scope
+    size: none
+    impact_layers: []
+    depends_on: []
+    evidence:
+      - "apps/web/package.json:18-32"
+      - "apps/web/src/components/FormatToolbar.tsx"
+    implemented:
+      - "권장안 채택: React 19.3 + TypeScript 5.9 + Vite 8.3 + 커스텀 에디터 레이어"
+    gaps: []
+    repo_refs: []
+
+  - key: CF-I-06
+    orig_id: I-06
+    group: I
+    category: "에디터"
+    priority: P1
+    title: "WYSIWYG 엔진"
+    status: met_recommended
+    scope_decision: in_scope
+    size: none
+    impact_layers: []
+    depends_on: [CF-F-049, CF-F-088, CF-F-032]
+    evidence:
+      - "apps/web/package.json:19-26"
+      - "apps/web/src/components/extensions.ts"
+    implemented:
+      - "권장안 채택: TipTap 3.31.3(ProseMirror) + Yjs 13.6.32(매크로·인라인코멘트·자동완성 확장은 미구현)"
+    gaps: []
+    repo_refs: []
+
+  - key: CF-I-07
+    orig_id: I-07
+    group: I
+    category: "DB"
+    priority: P1
+    title: "관계형 DB"
+    status: met_recommended
+    scope_decision: in_scope
+    size: none
+    impact_layers: []
+    depends_on: []
+    evidence:
+      - "deploy/compose.yml:23"
+      - "apps/api/src/db/schema.ts:161-180"
+      - "apps/api/src/pages/tree-lock.ts"
+      - "apps/api/drizzle/0003_content.sql:46-52"
+    implemented:
+      - "권장안 상위 채택: PostgreSQL 17, Adjacency List + position + Advisory Lock 트리, pg_trgm GIN 인덱스"
+    gaps: []
+    repo_refs: []
+
+  - key: CF-I-08
+    orig_id: I-08
+    group: I
+    category: "DB"
+    priority: P1
+    title: "마이그레이션"
+    status: met_alt
+    scope_decision: in_scope
+    size: none
+    impact_layers: []
+    depends_on: []
+    evidence:
+      - "apps/api/src/db/migrate.ts:14-39"
+      - "apps/api/drizzle/0000_foundation.sql"
+      - "packages/shared/src/env.ts:268-270"
+      - "docs/설계서_Architecture.md:189"
+    implemented:
+      - "대안 채택: Drizzle 수동 SQL 18개, 운영 자동 마이그레이션 차단, tools 명시 실행, Forward-only(백업 복원 롤백)"
+    gaps: []
+    repo_refs: ["CLAUDE.md:110"]
+
+  - key: CF-I-09
+    orig_id: I-09
+    group: I
+    category: "검색"
+    priority: P1
+    title: "검색 엔진"
+    status: met_alt
+    scope_decision: out_of_scope
+    size: none
+    impact_layers: []
+    depends_on: [CF-F-098, CF-F-099]
+    evidence:
+      - "apps/api/src/search/search.service.ts:21-75"
+      - "docs/P3_검증기록_Content.md:57-66"
+    implemented:
+      - "대안 채택: PostgreSQL pg_trgm + ILIKE(5만 건 p95 66ms 실측), SearchProvider DIP 교체 경계 유지"
+    gaps: []
+    repo_refs: ["CLAUDE.md:95", "docs/scope-definition.md:110"]
+
+  - key: CF-I-10
+    orig_id: I-10
+    group: I
+    category: "검색"
+    priority: P1
+    title: "색인 파이프라인"
+    status: met_alt
+    scope_decision: in_scope
+    size: none
+    impact_layers: []
+    depends_on: [CF-F-102]
+    evidence:
+      - "apps/api/src/pages/pages.service.ts:141-318"
+      - "apps/api/src/pages/reindex.ts"
+      - "apps/api/src/cli/reindex.ts"
+    implemented:
+      - "대안 채택: 저장 트랜잭션 동기 search_text 갱신 + CLI 배치 재색인 + 실시간 권한 SQL 조인"
+    gaps: []
+    repo_refs: []
+
+  - key: CF-I-11
+    orig_id: I-11
+    group: I
+    category: "스토리지"
+    priority: P1
+    title: "첨부 스토리지"
+    status: met_alt
+    scope_decision: in_scope
+    size: none
+    impact_layers: []
+    depends_on: []
+    evidence:
+      - "deploy/compose.yml:100-209"
+      - "apps/api/src/attachments/storage/storage.provider.ts"
+      - "apps/api/src/attachments/storage/local.storage.ts"
+    implemented:
+      - "대안 채택: 로컬 Docker 볼륨 + SHA-256 콘텐츠 주소 저장 + 원자적 rename, StorageProvider DIP 경계 확보"
+    gaps: []
+    repo_refs: []
+
+  - key: CF-I-12
+    orig_id: I-12
+    group: I
+    category: "스토리지"
+    priority: P2
+    title: "이미지 처리"
+    status: missing
+    scope_decision: undecided
+    size: M
+    impact_layers: [api, deploy]
+    depends_on: [CF-F-042, CF-F-044, CF-I-15]
+    evidence:
+      - "apps/api/package.json"
+      - "apps/api/src/attachments/attachments.service.ts:98-115"
+    implemented: []
+    gaps:
+      - "업로드 시 썸네일·리사이즈 워커 및 이미지 처리 모듈 전무"
+    repo_refs: []
+
+  - key: CF-I-13
+    orig_id: I-13
+    group: I
+    category: "문서처리"
+    priority: P2
+    title: "Office 미리보기/변환"
+    status: missing
+    scope_decision: undecided
+    size: L
+    impact_layers: [api, web, deploy]
+    depends_on: [CF-F-044, CF-F-048, CF-F-066]
+    evidence:
+      - "deploy/compose.yml"
+    implemented: []
+    gaps:
+      - "LibreOffice headless / OnlyOffice / Collabora 변환·편집 서버 전무"
+    repo_refs: []
+
+  - key: CF-I-14
+    orig_id: I-14
+    group: I
+    category: "문서처리"
+    priority: P1
+    title: "본문 텍스트 추출"
+    status: partial
+    scope_decision: undecided
+    size: L
+    impact_layers: [api, deploy]
+    depends_on: [CF-F-045, CF-F-096]
+    evidence:
+      - "packages/shared/src/document.ts:340-356"
+      - "docs/guide/장애대응가이드.md:308"
+    implemented:
+      - "위키 본문 ProseMirror JSON 평문 추출 구현"
+    gaps:
+      - "Tika 등 첨부 문서(Word/Excel/PPT/PDF/HTML/HWP) 텍스트 추출 파서 부재"
+    repo_refs: []
+
+  - key: CF-I-15
+    orig_id: I-15
+    group: I
+    category: "비동기"
+    priority: P1
+    title: "큐·스케줄러"
+    status: partial
+    scope_decision: undecided
+    size: L
+    impact_layers: [api, deploy, ops]
+    depends_on: [CF-F-115, CF-I-12, CF-I-14, CF-I-22]
+    evidence:
+      - "apps/api/src/llm/llm.module.ts:207-225"
+      - "apps/api/src/pages/collab/collab.gateway.ts:241-242"
+      - "docs/guide/운영가이드.md:198-219"
+    implemented:
+      - "인프로세스 setInterval(LLM 만료·WS 하트비트) + 운영자 수동 CLI(tools)"
+    gaps:
+      - "Redis/RabbitMQ 메시지 큐, 상시 백그라운드 워커, 자동 크론 스케줄러 부재"
+    repo_refs: []
+
+  - key: CF-I-16
+    orig_id: I-16
+    group: I
+    category: "비동기"
+    priority: P2
+    title: "PDF 생성"
+    status: met_alt
+    scope_decision: out_of_scope
+    size: none
+    impact_layers: []
+    depends_on: [CF-F-013]
+    evidence:
+      - "packages/shared/src/html.ts:103-175"
+      - "apps/api/src/pages/pages.module.ts:127-143"
+    implemented:
+      - "대안 채택: 외부 자원 0건 자체 완결 HTML + @media print CSS(단건 페이지 브라우저 인쇄→PDF 저장)"
+    gaps: []
+    repo_refs: ["CLAUDE.md:100", "docs/scope-definition.md:104"]
+
+  - key: CF-I-17
+    orig_id: I-17
+    group: I
+    category: "알림"
+    priority: P1
+    title: "메일"
+    status: partial
+    scope_decision: deferred
+    size: M
+    impact_layers: [api, deploy]
+    depends_on: [CF-F-115, CF-I-15]
+    evidence:
+      - "apps/api/src/mail/http.sender.ts"
+      - "apps/api/src/mail/post.ts"
+      - "apps/api/src/cli/mail-test.ts"
+    implemented:
+      - "사내 HTTP 메일 API 연동 어댑터, 기동 검증, 시험 명령(mail:test)"
+    gaps:
+      - "SMTP 릴레이 미지원, 발송 큐·재시도·실패 알림 부재, 실사내 API 미검증"
+    repo_refs: ["CLAUDE.md:111"]
+
+  - key: CF-I-18
+    orig_id: I-18
+    group: I
+    category: "인증"
+    priority: P1
+    title: "디렉터리 연동"
+    status: met_alt
+    scope_decision: deferred
+    size: none
+    impact_layers: []
+    depends_on: [CF-F-107, CF-F-077]
+    evidence:
+      - "apps/api/src/auth/oidc/http.provider.ts:17-101"
+      - "apps/api/src/auth/auth.service.ts:206-345"
+    implemented:
+      - "대안 채택: OIDC SSO(PKCE) + 그룹→역할 JIT 동기화 + 외부 계정 비밀번호 변경 금지 적용(실 IdP 검증 보류)"
+    gaps: []
+    repo_refs: ["CLAUDE.md:104"]
+
+  - key: CF-I-19
+    orig_id: I-19
+    group: I
+    category: "배포"
+    priority: P1
+    title: "컨테이너"
+    status: met_recommended
+    scope_decision: in_scope
+    size: none
+    impact_layers: []
+    depends_on: []
+    evidence:
+      - "deploy/Dockerfile"
+      - "deploy/compose.yml"
+      - "deploy/build.sh"
+      - "scripts/docker-bundle.ts"
+    implemented:
+      - "권장안 채택: 멀티스테이지 Docker(383MB<=400MB, non-root) + docker-compose + 폐쇄망 RHEL 9 오프라인 Docker RPM 번들"
+    gaps: []
+    repo_refs: ["CLAUDE.md:129"]
+
+  - key: CF-I-20
+    orig_id: I-20
+    group: I
+    category: "배포"
+    priority: P1
+    title: "CI/CD"
+    status: met_alt
+    scope_decision: in_scope
+    size: none
+    impact_layers: []
+    depends_on: []
+    evidence:
+      - ".github/workflows/ci.yml"
+      - "scripts/release-bundle.ts"
+      - "scripts/release-verify.ts"
+    implemented:
+      - "대안 채택: GitHub Actions CI + 폐쇄망 오프라인 반입 번들(images.tar·SBOM·SHA256SUMS·커밋 라벨 강제 검증)"
+    gaps: []
+    repo_refs: []
+
+  - key: CF-I-21
+    orig_id: I-21
+    group: I
+    category: "배포"
+    priority: P1
+    title: "환경 구성"
+    status: partial
+    scope_decision: undecided
+    size: M
+    impact_layers: [deploy, ops]
+    depends_on: []
+    evidence:
+      - "packages/shared/src/env.ts:59-302"
+      - ".env.example"
+      - "deploy/compose.yml:40-98"
+    implemented:
+      - "strict WF_* 스키마 검증, dev/prod 환경 분리, 시크릿(소유DB·root비밀번호) api 컨테이너 미노출"
+    gaps:
+      - "stage 환경 분리 및 외부 시크릿 저장소(Vault/KMS) 미구성(평문 .env 파일 관리)"
+    repo_refs: []
+
+  - key: CF-I-22
+    orig_id: I-22
+    group: I
+    category: "운영"
+    priority: P1
+    title: "백업"
+    status: partial
+    scope_decision: in_scope
+    size: M
+    impact_layers: [deploy, ops, docs]
+    depends_on: [CF-F-112, CF-N-07]
+    evidence:
+      - "scripts/backup-create.ts"
+      - "scripts/backup-restore.ts"
+      - "docs/guide/운영가이드.md:128-161"
+    implemented:
+      - "pg_dump -Fc + attachments.tar 백업·복원 스크립트 및 오프사이트 수동 보관 절차"
+    gaps:
+      - "일일 자동 백업 크론, PostgreSQL WAL 아카이브(PITR), 스토리지 증분 sync/스냅샷 미구성"
+    repo_refs: []
+
+  - key: CF-I-23
+    orig_id: I-23
+    group: I
+    category: "운영"
+    priority: P1
+    title: "모니터링"
+    status: missing
+    scope_decision: deferred
+    size: L
+    impact_layers: [api, deploy, ops]
+    depends_on: [CF-N-21, CF-N-22]
+    evidence:
+      - "deploy/compose.yml"
+      - "docs/guide/운영가이드.md:94-116"
+    implemented: []
+    gaps:
+      - "Prometheus+Grafana, Loki/ELK, Sentry, 장애 알람 연동 전무(로컬 로그·수동 헬스체크만 존재)"
+    repo_refs: ["CLAUDE.md:101"]
+
+  - key: CF-I-24
+    orig_id: I-24
+    group: I
+    category: "운영"
+    priority: P1
+    title: "보안 설정"
+    status: partial
+    scope_decision: deferred
+    size: M
+    impact_layers: [deploy, ops]
+    depends_on: [CF-N-12, CF-N-13]
+    evidence:
+      - "deploy/compose.yml:180-181"
+      - "deploy/nginx.conf:9-42"
+      - "deploy/Dockerfile:66"
+      - "apps/api/src/db/app-role.ts"
+      - "docs/P20_검증기록_Install.md:155"
+    implemented:
+      - "단일 HTTPS 포트, TLS 1.2/1.3 + HSTS + 사내 CA, 계정 잠금·Rate Limit·CSRF, DB 최소권한 분리, SELinux Enforcing, non-root, CI 취약점·시크릿 스캔"
+    gaps:
+      - "fail2ban 호스트 침입 차단 및 컨테이너 이미지 취약점 스캔(Trivy) 부재"
+      - "firewalld 활성 서버 실검증 미완료"
+    repo_refs: ["CLAUDE.md:108", "CLAUDE.md:129"]
+
+  - key: CF-I-25
+    orig_id: I-25
+    group: I
+    category: "운영"
+    priority: P2
+    title: "용량 계획"
+    status: missing
+    scope_decision: undecided
+    size: S
+    impact_layers: [docs]
+    depends_on: [CF-I-02]
+    evidence:
+      - "docs/scope-definition.md:28"
+      - "docs/guide/설치및실행가이드.md:72"
+      - "docs/guide/운영가이드.md:119-127"
+    implemented: []
+    gaps:
+      - "사용자·문서·버전·첨부·감사로그 증가율 기반 디스크 용량 산정 공식 및 증설 계획 가이드 전무"
+    repo_refs: []
+
+  - key: CF-I-26
+    orig_id: I-26
+    group: I
+    category: "운영"
+    priority: P1
+    title: "마이그레이션"
+    status: missing
+    scope_decision: out_of_scope
+    size: L
+    impact_layers: [shared, api, ops]
+    depends_on: [CF-F-112, CF-N-16]
+    evidence:
+      - "docs/scope-definition.md:105"
+    implemented: []
+    gaps:
+      - "기존 Confluence Full Export(XML) + 첨부 파싱 및 자체 스키마 이관 도구 전무"
+    repo_refs: ["docs/scope-definition.md:105"]
