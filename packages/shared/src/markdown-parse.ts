@@ -294,7 +294,7 @@ function parseInline(src: string, ctx: Ctx, loc: Loc): DocNode[] {
 // ---- 블록 ----
 
 const RE_FENCE_BT = /^( {0,3})(`{3,})([^`]*)$/;
-const RE_FENCE_TD = /^( {0,3})(~{3,})(.*)$/;
+const RE_FENCE_TD = /^( {0,3})(~{3,})/;
 const RE_HEADING = /^ {0,3}(#{1,6})(?:[ \t]|$)/;
 const RE_HR = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const RE_QUOTE = /^ {0,3}>/;
@@ -425,7 +425,7 @@ function parseBlocks(lines: Line[], depth: number, ctx: Ctx): DocNode[] {
       const closing = new RegExp(`^ {0,3}${mark[0] === '`' ? '`' : '~'}{${mark.length},}[ \\t]*$`);
       while (i < lines.length && !closing.test(lines[i].t)) body.push(stripIndent(lines[i++].t, indent));
       i++; // 닫는 울타리 — 없으면 끝까지가 코드다
-      const lang = fence[3].trim().split(/\s+/)[0] ?? '';
+      const lang = (fence[3] ?? t.slice(fence[0].length)).trim().split(/\s+/)[0] ?? '';
       const text = body.join('\n');
       blocks.push({
         type: 'codeBlock',
