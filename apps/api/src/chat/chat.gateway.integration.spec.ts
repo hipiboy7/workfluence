@@ -32,6 +32,7 @@ let gw: ChatGateway;
 let server: Server;
 let port = 0;
 const open: WebSocket[] = [];
+const revoking: Promise<unknown>[] = [];
 
 type Client = { ws: WebSocket; frames: ChatServerFrame[]; closed: Promise<number>; next: (type: string) => Promise<ChatServerFrame> };
 
@@ -42,6 +43,12 @@ async function boot(over: Partial<AppEnvToken> = {}): Promise<void> {
   const settings = new SettingsService(db, env);
   const users = new UsersService(db, settings, bus);
   tokens = new ApiTokensService(db, new AuditService(db), users, bus, env);
+  const origRevokeAll = tokens.revokeAllFor.bind(tokens);
+  tokens.revokeAllFor = (...args) => {
+    const p = origRevokeAll(...args);
+    revoking.push(p);
+    return p;
+  };
   svc = new ChatService(db, hub, env);
   gw = new ChatGateway(db, env, svc, hub, users, tokens, settings, bus);
   gw.onModuleInit();
@@ -63,6 +70,7 @@ afterEach(async () => {
   for (const w of open.splice(0)) w.terminate();
   await gw.onModuleDestroy();
   await new Promise<void>((r) => server.close(() => r()));
+  await Promise.allSettled(revoking.splice(0));
 });
 
 async function mkSession(uid: string, createdAt = Date.now()): Promise<string> {
