@@ -281,10 +281,12 @@ export function AdminUsersPage() {
                   const reason = manages ? undefined : CANNOT_MANAGE;
                   return (
                     <tr key={u.id}>
-                      <td className="mono nowrap">{u.username}</td>
+                      {/* 긴 아이디·email은 칸 안에서 접혀 1280px에서도 표가 넘치지 않게 한다 */}
+                      <td className="mono break-any">{u.username}</td>
+                      {/* email은 이름 아래 — 시스템 관리자가 "이메일이 기억이 안나시나요?" 요청을 받고 본인에게 알려 주는 값이다(P19 FR-2009). 찾기 칸도 email로 찾는다 */}
                       <td>
                         <div className="cell-strong">{u.displayName}</div>
-                        {u.email && <div className="muted small nowrap">{u.email}</div>}
+                        {u.email && <div className="muted small break-any">{u.email}</div>}
                       </td>
                       <td>
                         <select
@@ -306,6 +308,8 @@ export function AdminUsersPage() {
                         <StatusBadge kind={STATUS_KIND[u.status]}>{STATUS_LABELS[u.status]}</StatusBadge>
                       </td>
                       <td>
+                        {/* 그 역할이 받을 수 있는 위임만 — 관리자는 LLM 연결 관리, member는 셋, root는 없다(규칙표, P15 D.1). 역할이 바뀌면 서버가 비운다.
+                            칸마다 한 줄 — 옆으로 늘어놓으면 1280px에서 표가 넘친다 */}
                         <div className="grant-list">
                           {DELEGABLE_ACTIONS.some((a) => DELEGATION[a].holder === u.role) ? (
                             DELEGABLE_ACTIONS.filter((a) => DELEGATION[a].holder === u.role).map((a) => {
@@ -352,6 +356,7 @@ export function AdminUsersPage() {
                               정지 해제
                             </button>
                           )}
+                          {/* 관리자 강제 종료 (scope-definition 4.1절 #4). 서버측 세션을 파기한다 */}
                           <button
                             type="button"
                             className="subtle sm"
@@ -366,6 +371,7 @@ export function AdminUsersPage() {
                           >
                             세션 강제 종료
                           </button>
+                          {/* 새어 나간 토큰을 그 자리에서 죽인다 (공개 API — FR-2222). 값은 보이지 않는다 */}
                           <button type="button" className="subtle sm" disabled={!manages} title={reason} onClick={() => setTokenUser(u)}>
                             API 토큰
                           </button>
@@ -378,6 +384,7 @@ export function AdminUsersPage() {
                             </button>
                           )}
                         </div>
+                        {/* 누를 수 없는 까닭은 글로도 보인다(J.5.2) — 관리할 수 없는 줄은 전부, 자기 줄은 정지만 */}
                         {!manages ? <p className="muted small row-note">{CANNOT_MANAGE}</p> : self && (u.status === 'active' || u.status === 'locked') && <p className="muted small row-note">{CANNOT_SUSPEND_SELF}</p>}
                       </td>
                     </tr>

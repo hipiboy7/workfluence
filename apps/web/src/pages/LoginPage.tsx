@@ -95,6 +95,7 @@ export function LoginPage() {
         {oidc && (
           <>
             <p className="auth-or">또는</p>
+            {/* 서버 리다이렉트를 타야 하므로 fetch가 아니라 링크다 — 모양만 단추다(J.5.2 a.btn) */}
             <a className="btn" href="/api/auth/oidc/start">
               사내 계정으로 로그인
             </a>

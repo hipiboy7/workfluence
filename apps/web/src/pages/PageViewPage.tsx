@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { can, pageMarkdown, pageText, type DocNode, type PageSummary, type PageView, type SpaceView } from '@workfluence/shared';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { writeClipboard } from '../components/clipboard';
+import { DropdownMenu } from '../components/DropdownMenu';
 import { TemplateFromPage } from '../components/TemplateFromPage';
 import { Attachments } from '../components/Attachments';
 import { Comments } from '../components/Comments';
@@ -15,11 +16,15 @@ import { Breadcrumbs, Loading, Notice, Page, PageHeader, useDocumentTitle, useRe
 import { SideSlot } from '../layout/AppLayout';
 import { SpaceSideNav, announceTreeChanged } from '../layout/SpaceSideNav';
 
+/** 스페이스와 그 트리 — 빵부스러기와 왼쪽 칸이 같이 쓴다. 트리를 읽지 못하면 `null`이다(빵부스러기는 스페이스 / 페이지만) */
 type Context = { space: SpaceView; pages: PageSummary[] | null };
 type TocHeading = { index: number; level: number; text: string };
 
 const LOAD_FAILED_TITLE = '페이지를 열 수 없다';
+/** 스크롤 강조 기준선 — 위 막대(54px) + 여유(42px) 위로 올라간 마지막 제목을 현재 절로 본다 */
+const TOC_TOP_OFFSET = 96;
 
+/** 트리에서 부모를 따라 올라간 조상들 — 맨 위가 먼저. 부모를 잃었거나(휴지통) 돌아오는 고리가 있으면 거기서 멈춘다 */
 function ancestorsOf(page: PageSummary, pages: readonly PageSummary[]): PageSummary[] {
   const byId = new Map(pages.map((p) => [p.id, p]));
   const seen = new Set<string>([page.id]);
@@ -33,7 +38,7 @@ function ancestorsOf(page: PageSummary, pages: readonly PageSummary[]): PageSumm
   return chain;
 }
 
-/** ProseMirror 문서 JSON에서 제목(H1~H3)을 뽑아 자동 목차를 만든다 — 서버 API·의존성 변경 없음 */
+/** ProseMirror 문서 JSON에서 비어 있지 않은 제목(H1~H3)을 뽑아 자동 목차를 만든다 — DOM 조회(`docHeadingEls`)와 같은 기준(빈 제목 제외)을 쓴다 */
 function plainText(node: DocNode): string {
   if (typeof node.text === 'string') return node.text;
   if (!Array.isArray(node.content)) return '';
@@ -60,10 +65,16 @@ function extractHeadings(doc: DocNode): TocHeading[] {
 }
 
 /**
- * B안 페이지 보기 (문제 4 구조 재설계 + 위키 혁신 '자동 문서 목차'):
- * - 빵부스러기·제목·메타·본문이 한 왼쪽 선(760px 중앙)에 맞는다.
- * - 자주 쓰는 조치(편집 · 하위 페이지 · 넓게 보기)만 남기고 옮기기·내보내기·복사·삭제는 '더 보기' 메뉴로 정리한다.
- * - 제목이 2개 이상인 문서에는 오른쪽 여백에 붙는 자동 '목차'를 띄워 긴 매뉴얼에서 덜 헤매게 한다(1440px 이상).
+ * 페이지 보기 (P14 FR-1500·1501·1505 · P17 설계서 J.3.5·J.6 · F-030 시안 B). 쓸 수 있으면 **하위 페이지**(→ 스페이스 화면의 새 페이지 칸,
+ * 부모를 골라 둔 채)와 더 보기 메뉴의 **옮기기**·**삭제**가 보인다 — 보이는 조건은 응답의 `access`다(P2 FR-345).
+ *
+ * - 왼쪽 칸은 스페이스 문맥(페이지 트리), 본문(.doc-main, 760px 중앙 단일 왼쪽 선, 넓게 보기면 1200px) 안에 빵부스러기·자주 쓰는 조치(편집 · 하위 페이지 ·
+ *   넓게 보기 · 문서 더 보기 메뉴) → h1 → 메타 "버전 N · 시각 · 이력 보기" → 본문 → 라벨 → 첨부 → 댓글 → 템플릿(관리자)이 놓인다.
+ * - **h1은 글 칸 안에 있어 머리(PageHeader)를 쓰지 않는다** — 탭 제목은 따로 붙인다(FR-1854).
+ * - **텍스트 복사 · 마크다운 복사** (P10 FR-1140~1143) — 위키 내용을 LLM에 넣는 길은 이것뿐이다(서버가 보내지 않는다). 변환은 공유 순수 함수(`pageText`·
+ *   `pageMarkdown`)이고 복사는 감사하지 않는다.
+ * - 페이지 삭제는 묻지 않는다 — 휴지통에서 되살린다(J.5.10).
+ * - 제목(H1~H3)이 2개 이상이고 넓게 보기가 꺼져 있으면 오른쪽 여백에 자동 목차("이 문서의 목차")를 띄운다(1400px 이상, API 변경 없음).
  */
 export function PageViewPage() {
   const { me } = useAuth();
@@ -76,21 +87,21 @@ export function PageViewPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const [moving, setMoving] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
   const [activeToc, setActiveToc] = useState(0);
   const [wide, toggleWide] = useReadWide();
-  const moreRef = useRef<HTMLDivElement>(null);
-  const moreBtnRef = useRef<HTMLButtonElement>(null);
-  const moreMenuRef = useRef<HTMLDivElement>(null);
-  const articleRef = useRef<HTMLDivElement>(null);
+  // 본문 영역만 가리킨다 — 댓글 안의 `.editor.readonly` 제목이 목차 번호에 섞이지 않게 한다
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const moveBoxRef = useRef<HTMLDivElement>(null);
 
+  // **주소의 페이지를 읽은 뒤에만 그 페이지다** (P17 병합 전 검토 14). 트리에서 다른 페이지로 가면 응답이 오기 전까지 앞 페이지를 들고 있다 — 그
+  // 사이 앞 페이지의 제목·조치를 그리면 "삭제"가 옛 제목을 보인 채 새 페이지(주소의 id)를 지운다. 그동안은 불러오는 중이다
   const current = page && page.id === id ? page : null;
   useDocumentTitle(current?.title ?? (loadError ? LOAD_FAILED_TITLE : null));
 
   useEffect(() => {
+    // 트리에서 다른 페이지로 가면 이 화면은 그대로 있고 주소만 바뀐다 — 앞 페이지의 칸·오류를 닫고, 늦게 온 앞 페이지의 응답은 버린다
     let alive = true;
     setMoving(false);
-    setMoreOpen(false);
     setActionError(null);
     setCopyStatus(null);
     setActiveToc(0);
@@ -101,6 +112,7 @@ export function PageViewPage() {
         setLoadError(null);
         const [space, pages] = await Promise.all([
           api<SpaceView>(`/api/spaces/${p.spaceId}`),
+          // 트리는 빵부스러기와 왼쪽 칸에만 쓴다 — 읽지 못해도 페이지는 보인다
           api<PageSummary[]>(`/api/pages?spaceId=${encodeURIComponent(p.spaceId)}`).catch(() => null),
         ]);
         if (alive) setCtx({ space, pages });
@@ -113,25 +125,7 @@ export function PageViewPage() {
     };
   }, [id]);
 
-  useEffect(() => {
-    if (!moreOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (moreRef.current && !moreRef.current.contains(e.target as Node)) setMoreOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setMoreOpen(false);
-        moreBtnRef.current?.focus();
-      }
-    };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [moreOpen]);
-
+  // 앞 페이지의 스페이스가 남아 있으면 쓰지 않는다 — 다른 스페이스의 페이지로 옮긴 사이 그 이름·권한·트리가 섞이지 않게
   const here = page && ctx && ctx.space.id === page.spaceId ? ctx : null;
   const crumbs = useMemo<Crumb[]>(() => {
     if (!page || !here) return [];
@@ -140,6 +134,46 @@ export function PageViewPage() {
   }, [page, here]);
 
   const headings = useMemo(() => (current ? extractHeadings(current.content) : []), [current]);
+  const showToc = !wide && headings.length >= 2;
+
+  /** 본문 DOM 안의 비어 있지 않은 H1~H3만 뽑는다 — `extractHeadings`와 번호가 1:1로 맞고 댓글 안의 제목은 빠진다 */
+  const docHeadingEls = useCallback(
+    () =>
+      [...(bodyRef.current?.querySelectorAll<HTMLElement>('.ProseMirror h1, .ProseMirror h2, .ProseMirror h3') ?? [])].filter(
+        (el) => (el.textContent ?? '').trim().length > 0,
+      ),
+    [],
+  );
+
+  // 스크롤 위치에 맞춰 자동 목차의 현재 절 강조를 갱신한다
+  useEffect(() => {
+    if (!showToc) return;
+    const syncActive = () => {
+      const els = docHeadingEls();
+      if (els.length === 0) return;
+      // 배치가 없는 환경(초기 미렌더·DOM 시험 기본값)에서는 모든 rect가 0이라 마지막 절로 튀지 않게 건너뛴다
+      if (els.every((el) => {
+        const r = el.getBoundingClientRect();
+        return r.top === 0 && r.height === 0;
+      })) return;
+      let idx = 0;
+      for (let i = 0; i < els.length; i++) {
+        if (els[i]!.getBoundingClientRect().top <= TOC_TOP_OFFSET) idx = i;
+        else break;
+      }
+      setActiveToc(idx);
+    };
+    syncActive();
+    window.addEventListener('scroll', syncActive, { passive: true });
+    return () => window.removeEventListener('scroll', syncActive);
+  }, [showToc, current?.id, headings, docHeadingEls]);
+
+  // 더 보기 메뉴에서 '옮기기'를 고르면 초점을 옮기기 칸으로 보낸다 (트리를 읽은 뒤 `MovePage`도 첫 select로 초점을 보낸다)
+  useEffect(() => {
+    if (!moving) return;
+    const target = moveBoxRef.current?.querySelector<HTMLElement>('select, input, button, [tabindex]') ?? moveBoxRef.current;
+    target?.focus();
+  }, [moving]);
 
   if (loadError) {
     return (
@@ -160,6 +194,7 @@ export function PageViewPage() {
     );
   }
 
+  // 왼쪽 칸은 **앞 페이지를 들고 있는 동안에도 같은 자리에** 그린다 — 트리의 펼침·접음이 페이지를 옮겨 다녀도 남는다(아래 본문과 같은 모양)
   const side = (
     <SideSlot>
       <SpaceSideNav spaceId={page.spaceId} currentPageId={id} space={here?.space ?? null} pages={here?.pages ?? null} />
@@ -175,6 +210,7 @@ export function PageViewPage() {
   }
 
   const canWrite = here?.space.access.canWrite ?? false;
+  // 지우는 것은 **그린 페이지**다 — 주소의 id가 아니라 화면에 제목이 보이는 그 페이지
   const remove = () =>
     void api(`/api/pages/${current.id}`, { method: 'DELETE' })
       .then(() => {
@@ -184,7 +220,6 @@ export function PageViewPage() {
       .catch((e: unknown) => setActionError(e instanceof Error ? e.message : String(e)));
 
   const copyAs = async (kind: 'text' | 'markdown') => {
-    setMoreOpen(false);
     setCopyStatus(null);
     setActionError(null);
     try {
@@ -196,34 +231,19 @@ export function PageViewPage() {
   };
 
   const jumpToHeading = (idx: number) => {
-    const els = articleRef.current?.querySelectorAll('.editor.readonly .ProseMirror h1, .editor.readonly .ProseMirror h2, .editor.readonly .ProseMirror h3');
-    const target = els?.[idx] as HTMLElement | undefined;
+    const target = docHeadingEls()[idx];
     if (target) {
       target.scrollIntoView({ behavior: 'smooth', block: 'start' });
       setActiveToc(idx);
     }
   };
 
-  const onMenuKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    const list = [...(moreMenuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
-    const cur = list.indexOf(document.activeElement as HTMLElement);
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      list[(cur + 1) % list.length]?.focus();
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      list[(cur - 1 + list.length) % list.length]?.focus();
-    }
-  };
-
-  const showToc = !wide && headings.length >= 2;
-
   return (
     <Page width="full">
       {side}
       <div key={id} className={wide ? 'doc-shell wide' : 'doc-shell'}>
         <div className="doc-gutter" aria-hidden="true" />
-        <article ref={articleRef} className={wide ? 'doc doc-main wide' : 'doc doc-main'}>
+        <article className={wide ? 'doc doc-main wide' : 'doc doc-main'}>
           <div className="doc-head">
             <Breadcrumbs items={crumbs} />
             <div className="actions doc-primary-actions">
@@ -240,28 +260,40 @@ export function PageViewPage() {
               <button type="button" className="quiet sm" aria-pressed={wide} onClick={toggleWide}>
                 <WideIcon /> 넓게 보기
               </button>
-              <div className="more-menu" ref={moreRef}>
-                <button
-                  ref={moreBtnRef}
-                  type="button"
-                  className="ghost sm more-trigger"
-                  aria-label="문서 더 보기"
-                  aria-haspopup="menu"
-                  aria-expanded={moreOpen}
-                  aria-controls="doc-more-menu"
-                  onClick={() => setMoreOpen((v) => !v)}
-                >
-                  <MoreIcon />
-                </button>
-                {moreOpen && (
-                  <div id="doc-more-menu" ref={moreMenuRef} className="menu-popover" role="menu" aria-label="문서 추가 조치" onKeyDown={onMenuKey}>
-                    <a role="menuitem" className="menu-item" href={`/api/pages/${id}/export`} download onClick={() => setMoreOpen(false)}>
+              <DropdownMenu
+                className="more-menu"
+                triggerClassName="ghost sm more-trigger"
+                triggerLabel="문서 더 보기"
+                triggerContent={<MoreIcon />}
+                menuId="doc-more-menu"
+                menuLabel="문서 추가 조치"
+                resetKey={id}
+              >
+                {(close) => (
+                  <>
+                    <a role="menuitem" className="menu-item" href={`/api/pages/${id}/export`} download onClick={close}>
                       <DownloadIcon /> HTML로 내보내기
                     </a>
-                    <button role="menuitem" type="button" className="menu-item" onClick={() => void copyAs('text')}>
+                    <button
+                      role="menuitem"
+                      type="button"
+                      className="menu-item"
+                      onClick={() => {
+                        close();
+                        void copyAs('text');
+                      }}
+                    >
                       <CopyIcon /> 텍스트 복사
                     </button>
-                    <button role="menuitem" type="button" className="menu-item" onClick={() => void copyAs('markdown')}>
+                    <button
+                      role="menuitem"
+                      type="button"
+                      className="menu-item"
+                      onClick={() => {
+                        close();
+                        void copyAs('markdown');
+                      }}
+                    >
                       <CopyIcon /> 마크다운 복사
                     </button>
                     {canWrite && (
@@ -272,7 +304,7 @@ export function PageViewPage() {
                           type="button"
                           className="menu-item"
                           onClick={() => {
-                            setMoreOpen(false);
+                            close();
                             setMoving((v) => !v);
                           }}
                         >
@@ -283,7 +315,7 @@ export function PageViewPage() {
                           type="button"
                           className="menu-item danger"
                           onClick={() => {
-                            setMoreOpen(false);
+                            close();
                             remove();
                           }}
                         >
@@ -291,9 +323,9 @@ export function PageViewPage() {
                         </button>
                       </>
                     )}
-                  </div>
+                  </>
                 )}
-              </div>
+              </DropdownMenu>
             </div>
           </div>
 
@@ -304,14 +336,16 @@ export function PageViewPage() {
             </p>
           )}
           {moving && canWrite && (
-            <MovePage
-              page={page}
-              onMoved={() => {
-                announceTreeChanged(page.spaceId);
-                nav(`/spaces/${page.spaceId}`);
-              }}
-              onCancel={() => setMoving(false)}
-            />
+            <div ref={moveBoxRef}>
+              <MovePage
+                page={page}
+                onMoved={() => {
+                  announceTreeChanged(page.spaceId);
+                  nav(`/spaces/${page.spaceId}`);
+                }}
+                onCancel={() => setMoving(false)}
+              />
+            </div>
           )}
 
           <h1>{page.title}</h1>
@@ -320,16 +354,18 @@ export function PageViewPage() {
             <Link to={`/pages/${id}/history`}>이력 보기</Link>
           </p>
 
-          <Editor value={page.content} editable={false} />
+          <div ref={bodyRef} className="doc-body">
+            <Editor value={page.content} editable={false} />
+          </div>
           <Labels pageId={id} canWrite={canWrite} />
           <Attachments pageId={id} canWrite={canWrite} />
           <Comments pageId={id} canWrite={canWrite} />
           {isAdmin && <TemplateFromPage page={page} />}
         </article>
 
-        {/* B안 위키 혁신: 긴 문서에서 덜 헤매게 하는 자동 목차(1440px 이상, API 변경 없음) */}
-        <aside className="doc-rail" aria-label="문서 목차">
-          {showToc && (
+        {/* 목차가 있을 때만 `aside`를 그린다 — 없어도 3열 그리드(`.doc-shell`)의 가운데 열이라 본문 왼쪽 선은 움직이지 않는다 */}
+        {showToc && (
+          <aside className="doc-rail" aria-label="문서 목차">
             <nav className="doc-toc" aria-label="이 문서의 목차">
               <p className="toc-title">이 문서의 목차</p>
               <ol>
@@ -338,6 +374,7 @@ export function PageViewPage() {
                     <button
                       type="button"
                       className={activeToc === hd.index ? 'toc-link active' : 'toc-link'}
+                      aria-current={activeToc === hd.index ? 'location' : undefined}
                       onClick={() => jumpToHeading(hd.index)}
                     >
                       {hd.text}
@@ -346,8 +383,8 @@ export function PageViewPage() {
                 ))}
               </ol>
             </nav>
-          )}
-        </aside>
+          </aside>
+        )}
       </div>
     </Page>
   );

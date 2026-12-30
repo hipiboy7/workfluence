@@ -375,9 +375,11 @@ function PageEditorScreen() {
             />
           </div>
           <div className="sheet-body-field">
+            {/* 편집기는 입력 요소가 아니라 `htmlFor`로 묶이지 않는다 — 편집기가 이 라벨을 `aria-labelledby`로 가리키고, 누르면 편집기로 간다 */}
             <label id={BODY_LABEL_ID} className="sr-only" onClick={() => bodyRef.current?.querySelector<HTMLElement>('[contenteditable="true"]')?.focus()}>
               본문
             </label>
+            {/* 서식 단추 줄은 본문 바로 위 — 편집기 부품이 그린다(P19 F-013, `toolbar="full"`). 편집 줄 아래에 붙는다(A.1-17) */}
             <div ref={bodyRef}>
               {collab && me ? (
                 <CollabEditor

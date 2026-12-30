@@ -13,16 +13,23 @@ import { SideSlot } from '../layout/AppLayout';
 import { SpaceSideNav, announceTreeChanged } from '../layout/SpaceSideNav';
 
 type MemberRole = (typeof ASSIGNABLE_MEMBER_ROLES)[number];
+/** 오류를 보일 자리 — 조치한 구획 바로 위다(P17 J.5.7). 읽기 실패는 머리 아래 */
 type ErrorAt = 'top' | 'page' | 'crew';
 type SpaceTab = 'docs' | 'settings';
 
+/** Crew 역할의 이름 */
 const ROLE_LABELS: Record<SpaceMemberView['role'], string> = { owner: 'owner', editor: 'editor (쓰기)', viewer: 'viewer (읽기만)' };
 
 /**
- * B안 스페이스 첫 화면 (큰 문제 1 — 구조 재설계):
- * - 첫 화면은 '문서' 탭만 보인다(1440×900에서 스크롤 없이 문서 목록 + 빠른 제목 거르기).
- * - Crew와 스페이스 관리는 같은 주소 안의 '설정' 탭으로 옮긴다.
- * - ?parent= 또는 #new-page 로 오면 문서 탭으로 전환해 새 페이지 폼을 열고 제목 칸으로 초점을 보낸다.
+ * 스페이스 첫 화면 (FR-341 · P17 설계서 J.6 스페이스 문맥 · F-030 시안 B): 문서 탭(문서 목록·빠른 제목 찾기·새 페이지) + 설정 탭(Crew·관리).
+ *
+ * - **페이지 트리는 왼쪽 칸에 있다**(J.3.3·J.5.11) — 이 화면이 이미 읽은 스페이스와 트리를 넘긴다(`SpaceSideNav`) — 왼쪽 칸이
+ *   같은 것을 다시 부르지 않는다. 틀 없이 그린 컴포넌트 시험에서는 제자리에 그려진다(`SideSlot`)
+ * - **첫 화면은 '문서' 탭** — 1440×900에서 스크롤 없이 문서 목록과 빠른 제목 거르기를 보고, Crew와 관리(`SpaceManage`)는 같은 주소 안의 '설정' 탭에 둔다
+ * - **하위 페이지** (P14 FR-1500) — 새 페이지 칸의 **위치**로 부모를 고른다. 주소의 `?parent=<페이지>`(페이지 보기의 하위 페이지)가 있으면
+ *   문서 탭으로 전환해 폼을 열고 그것을 골라 둔 채 제목 칸으로 간다. 왼쪽 칸의 **새 페이지**(`#new-page`)로 와도 제목 칸으로 간다
+ * - **관리** (P14 FR-1510·1511) — 이름·설명·분류, 중지·다시 쓰기, 지우기(`SpaceManage`)
+ * - **Crew의 역할** (P14 FR-1512) — 넣을 때 고르고, 넣은 뒤 바꾼다. owner는 바꾸지 않는다. 빼기는 한 번 더 묻는다(J.5.10)
  */
 export function SpacePage() {
   const { id = '' } = useParams();
@@ -39,15 +46,21 @@ export function SpacePage() {
   const [docFilter, setDocFilter] = useState('');
   const [newOpen, setNewOpen] = useState(() => location.hash === '#new-page' || !!search.get('parent'));
   const [title, setTitle] = useState('');
+  // 빈 값이 맨 위다. 주소의 `?parent=`는 트리를 읽은 뒤 그 스페이스에 있을 때만 받는다(아래)
   const [parentId, setParentId] = useState('');
   const [templates, setTemplates] = useState<PageTemplateView[]>([]);
   const [templateId, setTemplateId] = useState('');
   const [username, setUsername] = useState('');
   const [addRole, setAddRole] = useState<MemberRole>('editor');
   const titleBox = useRef<HTMLInputElement>(null);
-  const wantFocus = useRef(false);
+  // 초점 요청 번호 — 칸이 이미 열려 있어도 새 요청마다 동작하고, 한 번 쓰면 지워져 탭 전환 때 초점을 빼앗지 않는다
+  const [focusSeq, setFocusSeq] = useState(0);
+  const consumedFocus = useRef(0);
+  const requestTitleFocus = useCallback(() => setFocusSeq((n) => n + 1), []);
+  // 늦게 온 옛 응답이 새 읽기를 덮지 않게 — 역할을 연달아 바꾸면 응답 순서가 뒤바뀐다 (병합 전 자체 점검 13)
   const seq = useRef(0);
 
+  // `keepError` — 거절된 뒤 다시 읽을 때는 그 까닭을 지우지 않는다(아래 `act`)
   const load = useCallback(
     (keepError = false) => {
       if (!keepError) setError(null);
@@ -69,11 +82,13 @@ export function SpacePage() {
   );
   useEffect(() => load(), [load]);
   useEffect(() => {
+    // 목록이 없어도 페이지는 만들 수 있어야 한다. 실패를 화면 오류로 올리지 않는다
     api<PageTemplateView[]>('/api/templates')
       .then(setTemplates)
       .catch(() => setTemplates([]));
   }, []);
 
+  // 부모 → 자식 순서로 펼친다(`pageTree`) — 왼쪽 칸의 트리와 옮기기 칸도 같은 것을 쓴다. 깊이는 서버가 10으로 제한한다
   const rows = useMemo(() => flattenTree(tree), [tree]);
   const visibleRows = useMemo(() => {
     const q = docFilter.trim().toLowerCase();
@@ -81,6 +96,9 @@ export function SpacePage() {
     return rows.filter((r) => r.title.toLowerCase().includes(q));
   }, [rows, docFilter]);
 
+  // 하위 페이지 만들기로 왔으면 그 부모를 골라 두고 제목 칸으로 간다 (FR-1500). **그 값이 바뀔 때 한 번만** — 다시 읽을 때마다(Crew·관리 칸 뒤)
+  // 되돌리면 사람이 바꾼 위치가 원래 부모로 돌아가 엉뚱한 곳에 만들어졌다. **이 스페이스의 트리에 있을 때만** — 없는 id(지워졌거나 다른 스페이스)를
+  // 받으면 칸은 "맨 위"를 보이면서 그 id를 보냈다 (병합 전 검토)
   const wanted = search.get('parent');
   const applied = useRef<string | null>(null);
   useEffect(() => {
@@ -89,9 +107,11 @@ export function SpacePage() {
     setParentId(wanted);
     setTab('docs');
     setNewOpen(true);
-    wantFocus.current = true;
-  }, [wanted, tree]);
+    requestTitleFocus();
+  }, [wanted, tree, requestTitleFocus]);
 
+  // 왼쪽 칸의 **새 페이지**(`#new-page`)로 오면 제목 칸으로 간다 — 주소의 뒤만 바뀌면 브라우저는 스크롤하지 않아 눌러도 아무 일이 없어 보였다.
+  // **그 이동에 한 번만** — 다시 읽을 때마다(Crew를 바꾼 뒤) 초점을 빼앗지 않는다
   const canWrite = space?.access.canWrite ?? false;
   const focusedFor = useRef<string | null>(null);
   useEffect(() => {
@@ -99,21 +119,20 @@ export function SpacePage() {
     focusedFor.current = location.key;
     setTab('docs');
     setNewOpen(true);
-    wantFocus.current = true;
-  }, [location.hash, location.key, canWrite]);
+    requestTitleFocus();
+  }, [location.hash, location.key, canWrite, requestTitleFocus]);
 
   useEffect(() => {
-    if (tab === 'docs' && newOpen && canWrite && wantFocus.current) {
-      wantFocus.current = false;
-      titleBox.current?.focus();
-    }
-  }, [tab, newOpen, canWrite]);
+    if (focusSeq === consumedFocus.current) return;
+    if (tab !== 'docs' || !newOpen || !canWrite || !titleBox.current) return;
+    consumedFocus.current = focusSeq;
+    titleBox.current.focus();
+  }, [focusSeq, tab, newOpen, canWrite]);
 
   const openNewPage = () => {
     setTab('docs');
     setNewOpen(true);
-    wantFocus.current = true;
-    setTimeout(() => titleBox.current?.focus(), 0);
+    requestTitleFocus();
   };
 
   const act = async (at: ErrorAt, fn: () => Promise<unknown>) => {
@@ -123,6 +142,8 @@ export function SpacePage() {
       load();
     } catch (e) {
       setError({ at, text: e instanceof Error ? e.message : String(e) });
+      // **거절되면 지금 상태를 다시 읽는다** — 화면을 연 사이 관리자가 중지했으면 옛 화면이 넣기 칸을 계속 보여 같은 403을 되풀이했다(P16 병합 전
+      // 검토). 관리 칸(`SpaceManage`)과 같은 원칙이다(P15)
       load(true);
     }
   };
@@ -130,17 +151,21 @@ export function SpacePage() {
   const addPage = async (e: FormEvent) => {
     e.preventDefault();
     await act('page', async () => {
+      // **템플릿을 고르면 그 내용으로 시작한다** (FR-741). 안 고르면 지금처럼 빈 문서다 —
+      // 기존 흐름을 깨지 않는 것이 이 기능의 조건이었다
       const picked = templates.find((t) => t.id === templateId);
       const p = await api<PageSummary>('/api/pages', {
         method: 'POST',
         json: { spaceId: id, parentId: parentValue || null, title, content: picked?.content ?? EMPTY_DOC },
       });
       setTitle('');
+      // 트리가 바뀌었다 — 이 스페이스의 트리를 들고 있는 왼쪽 칸이 다시 받는다 (J.5.11)
       announceTreeChanged(id);
       nav(`/pages/${p.id}/edit`);
     });
   };
 
+  // Crew에서 빼기는 한 번 더 묻는다 — 잘못 누르면 그 사람의 화면이 곧바로 막힌다(J.5.10). 다시 넣으면 돌아온다
   const removeMember = async (m: SpaceMemberView) => {
     const ok = await confirm({
       title: 'Crew에서 뺄까요?',
@@ -161,15 +186,18 @@ export function SpacePage() {
   if (!space)
     return (
       <Page>
+        {/* 읽는 동안에도 왼쪽 칸을 차지한다 — 비워 두지 않으면 기본 문맥(바로가기·관리)이 잠깐 보였다가 스페이스 문맥으로 바뀐다 */}
         <SideSlot>{null}</SideSlot>
         <Loading />
       </Page>
     );
 
+  // 고른 부모가 다시 읽은 트리에 없으면(그 사이 지워졌다) 맨 위로 보이고 맨 위로 보낸다 — 보이는 것과 보내는 것이 같아야 한다
   const parentValue = rows.some((r) => r.id === parentId) ? parentId : '';
   const { canManageMembers, canEditInfo, canChangeStatus, canDelete } = space.access;
   const hasSettings = space.kind === 'team' || canEditInfo || canChangeStatus || canDelete;
   const errorAt = (at: ErrorAt) => (error?.at === at ? <Notice kind="error">{error.text}</Notice> : null);
+  // 새 페이지 칸이 사라졌으면(그 사이 중지됐다) 그 거절은 머리 아래에 보인다 — 까닭이 칸과 함께 사라지면 안 된다
   const topError = error && (error.at === 'top' || (error.at === 'page' && !space.access.canWrite)) ? <Notice kind="error">{error.text}</Notice> : null;
 
   return (
@@ -260,6 +288,7 @@ export function SpacePage() {
       {tab === 'docs' && (
         <div id="panel-docs" role={hasSettings ? 'tabpanel' : undefined} aria-labelledby={hasSettings ? 'tab-docs' : undefined}>
           {space.access.canWrite && newOpen && (
+            // 왼쪽 칸의 새 페이지가 여기로 온다(`#new-page`) — 구획의 머리부터 보이게 폼 전체에 둔다
             <form onSubmit={addPage} id="new-page">
               <FormSection title="새 페이지" as="div">
                 {errorAt('page')}
@@ -433,6 +462,7 @@ export function SpacePage() {
                 </table>
               </div>
               {canManageMembers && (
+                // 칸 + 단추 한 줄 (J.5.4)
                 <form
                   className="inline-form"
                   onSubmit={(e) => {

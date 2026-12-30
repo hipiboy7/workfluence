@@ -354,6 +354,7 @@ button.subtle:disabled, button.ghost:disabled { background: transparent; border-
 .create-drawer .inline-form { margin: 0; }
 .space-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .space-card {
+  position: relative;
   display: flex; flex-direction: column;
   background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
   padding: 20px 22px 18px;
@@ -366,9 +367,10 @@ button.subtle:disabled, button.ghost:disabled { background: transparent; border-
 .space-kind-tag { font-size: 12px; font-weight: 600; color: var(--muted); }
 .space-card-title { margin: 0 0 6px; font-size: 17px; line-height: 24px; }
 .space-card-title a { color: var(--text); text-decoration: none; }
+.space-card-title a::after { content: ''; position: absolute; inset: 0; border-radius: 12px; }
 .space-card-title a:hover { color: var(--accent-strong); text-decoration: underline; }
 .space-card-desc { font-size: 13.5px; line-height: 20px; color: var(--muted); margin: 0 0 18px; flex: 1 1 auto; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.space-card-foot { display: flex; align-items: center; justify-content: space-between; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
+.space-card-foot { display: flex; align-items: center; justify-content: space-between; margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
 .space-card-arrow { color: var(--accent-strong); font-weight: 600; }
 
 /* B안 스페이스 첫 화면 문서 목록 + 빠른 제목 거르기 */
@@ -493,8 +495,8 @@ details.card[open] > summary { margin-bottom: 12px; }
 .table-scroll { overflow-x: auto; margin: 0 0 22px; }
 table { border-collapse: collapse; width: 100%; background: var(--surface); }
 table caption { text-align: left; font-weight: 700; margin: 0 0 8px; }
-th, td { text-align: left; vertical-align: middle; padding: 11px 16px; border-bottom: 1px solid var(--line); }
-thead th { background: var(--sunken); font-size: 12px; line-height: 16px; font-weight: 700; color: var(--text-subtle); border-top: 1px solid var(--line); white-space: nowrap; padding: 10px 16px; }
+th, td { text-align: left; vertical-align: middle; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+thead th { background: var(--sunken); font-size: 12px; line-height: 16px; font-weight: 700; color: var(--text-subtle); border-top: 1px solid var(--line); white-space: nowrap; padding: 10px 12px; }
 .card.table-card thead th { border-top: 0; }
 tbody tr { min-height: 48px; }
 tbody tr:hover { background: #faf9f6; }
@@ -573,8 +575,8 @@ dl.meta dt { color: var(--muted); font-size: 12px; }
 .read-box { max-width: var(--w-read); margin: 0 0 24px; }
 .read-box.wide { max-width: var(--w-read-wide); }
 
-/* 자동 목차(TOC) 레일 — 1400px 이상에서만 노출, 본문 760px 좌측 선을 건드리지 않는다 */
-.doc-rail { padding-left: 24px; min-width: 0; }
+/* 자동 목차(TOC) 레일 — 1400px 이상에서만 노출, 본문 높이까지 늘려 sticky가 따라오게 하고 본문 760px 좌측 선을 건드리지 않는다 */
+.doc-rail { align-self: stretch; padding-left: 24px; min-width: 0; }
 .doc-toc {
   position: sticky;
   top: calc(var(--topbar-h) + 28px);
@@ -582,6 +584,7 @@ dl.meta dt { color: var(--muted); font-size: 12px; }
   border-left: 1px solid var(--line);
   padding-left: 14px;
 }
+.doc-main .doc-body .ProseMirror :is(h1, h2, h3) { scroll-margin-top: calc(var(--topbar-h) + 20px); }
 .toc-title { font-size: 11.5px; font-weight: 700; color: var(--muted); letter-spacing: 0.02em; margin: 0 0 10px; }
 .doc-toc ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .doc-toc li.toc-lv-3 { padding-left: 12px; }
