@@ -1,10 +1,10 @@
 import { can, type MeView } from '@workfluence/shared';
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { MenuIcon } from '../components/icons';
+import { BrandMark, ChevronIcon, MenuIcon } from '../components/icons';
 import { ROLE_NAMES } from '../components/displayNames';
 import { NotificationBell } from '../components/NotificationBell';
 
@@ -136,7 +136,8 @@ export function AppLayout({ children }: { children?: ReactNode }) {
           <MenuIcon />
         </button>
         <Link className="brand" to="/">
-          workfluence
+          <BrandMark size={24} />
+          <span>workfluence</span>
         </Link>
         <nav className="mainnav" aria-label="주 메뉴">
           <ul>
@@ -178,15 +179,7 @@ export function AppLayout({ children }: { children?: ReactNode }) {
         </nav>
         <div className="topbar-right">
           <NotificationBell />
-          <span className="me" title={`${me.displayName}님 (${ROLE_NAMES[me.role]})`}>
-            {me.displayName}님 <span className="muted">({ROLE_NAMES[me.role]})</span>
-          </span>
-          <Link to="/account/tokens">API 토큰</Link>
-          {/* 사내 계정은 비밀번호가 없다 — IdP에서 바꾼다 (P13 FR-1471) */}
-          {me.hasPassword && <Link to="/change-password">비밀번호 변경</Link>}
-          <button type="button" onClick={() => void logout().then(() => nav('/login'))}>
-            로그아웃
-          </button>
+          <AccountMenu me={me} onLogout={() => void logout().then(() => nav('/login'))} />
         </div>
       </header>
       <div className={`app-body${collapsed ? ' side-collapsed' : ''}`}>
@@ -199,6 +192,131 @@ export function AppLayout({ children }: { children?: ReactNode }) {
         </main>
       </div>
     </SideContext.Provider>
+  );
+}
+
+/** B안 큰 문제 2: API 토큰·비밀번호 변경·로그아웃을 사용자 메뉴로 묶는다 (키보드 열기·이동·Esc 닫기 지원) */
+function AccountMenu({ me, onLogout }: { me: MeView; onLogout: () => void }) {
+  const [open, setOpen] = useState(false);
+  const { pathname } = useLocation();
+  const boxRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => setOpen(false), [pathname]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const items = () => [...(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+
+  const focusItem = (idx: number) => {
+    setTimeout(() => {
+      const list = items();
+      if (list.length > 0) list[(idx + list.length) % list.length]?.focus();
+    }, 0);
+  };
+
+  const onTriggerKey = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
+      if (!open) {
+        e.preventDefault();
+        setOpen(true);
+        focusItem(0);
+      }
+    } else if (e.key === 'ArrowUp' && !open) {
+      e.preventDefault();
+      setOpen(true);
+      focusItem(-1);
+    }
+  };
+
+  const onMenuKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const list = items();
+    const cur = list.indexOf(document.activeElement as HTMLElement);
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      list[(cur + 1) % list.length]?.focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      list[(cur - 1 + list.length) % list.length]?.focus();
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      list[0]?.focus();
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      list[list.length - 1]?.focus();
+    } else if (e.key === 'Tab') {
+      setOpen(false);
+    }
+  };
+
+  const initial = (me.displayName || me.username).slice(0, 1);
+
+  return (
+    <div className="account-menu" ref={boxRef}>
+      <button
+        ref={triggerRef}
+        type="button"
+        className="account-trigger"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls="account-menu-panel"
+        title={`${me.displayName}님 (${ROLE_NAMES[me.role]})`}
+        onClick={() => setOpen((v) => !v)}
+        onKeyDown={onTriggerKey}
+      >
+        <span className="avatar-badge" aria-hidden="true">
+          {initial}
+        </span>
+        <span className="account-name">{me.displayName}님</span>
+        <ChevronIcon open={true} />
+      </button>
+      {open && (
+        <div id="account-menu-panel" ref={menuRef} className="menu-popover" role="menu" aria-label="계정 메뉴" onKeyDown={onMenuKey}>
+          <div className="menu-header">
+            <div className="menu-user">{me.displayName}님</div>
+            <div className="muted small">{ROLE_NAMES[me.role]}</div>
+          </div>
+          <Link role="menuitem" className="menu-item" to="/account/tokens" onClick={() => setOpen(false)}>
+            API 토큰
+          </Link>
+          {me.hasPassword && (
+            <Link role="menuitem" className="menu-item" to="/change-password" onClick={() => setOpen(false)}>
+              비밀번호 변경
+            </Link>
+          )}
+          <div className="menu-divider" role="separator" />
+          <button
+            role="menuitem"
+            type="button"
+            className="menu-item danger"
+            onClick={() => {
+              setOpen(false);
+              onLogout();
+            }}
+          >
+            로그아웃
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 

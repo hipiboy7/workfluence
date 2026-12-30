@@ -2,13 +2,15 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import type { LabelView } from '@workfluence/shared';
 import { api } from '../api';
-import { Field, Notice } from './ui';
+import { CloseIcon } from './icons';
+import { Notice } from './ui';
 
 /**
- * 페이지의 라벨 (P4_설계서_Admin C절, FR-533·534).
+ * 페이지의 라벨 (P4_설계서_Admin C절, FR-533·534 · F-029).
  *
- * 페이지 보기의 한 구획이다 — 카드 없이 위 1px 선과 h2로 잇는다(P17 설계서 J.5.6). 라벨은 칩으로 늘어서고, 떼기 단추의 이름은 "{라벨} 떼기"다
- * (J.5.12 — 칩이 여럿이면 "떼기"만으로는 어느 것인지 모른다). **떼기는 묻지 않는다** — 다시 붙이면 된다(J.5.10). 붙이기는 칸 + 단추 한 줄(J.5.4)
+ * 페이지 보기의 한 구획이다 — 카드 없이 위 1px 선과 h2로 잇는다(P17 설계서 J.5.6). 이름 · 칩 · 붙이기 칸·단추가 한 줄에 흐르고 많으면 칩째
+ * 다음 줄로 넘어간다. 떼기 단추는 × 아이콘(`CloseIcon`)이고 보조기기 이름은 "{라벨} 떼기"다(J.5.12). **떼기는 묻지 않는다** — 다시 붙이면
+ * 된다(J.5.10). 비어 있고 쓸 수 없으면(읽기 오류가 없을 때) 구획을 그리지 않는다
  */
 export function Labels({ pageId, canWrite }: { pageId: string; canWrite: boolean }) {
   const [rows, setRows] = useState<LabelView[]>([]);
@@ -34,13 +36,12 @@ export function Labels({ pageId, canWrite }: { pageId: string; canWrite: boolean
     }
   };
 
+  if (rows.length === 0 && !canWrite && !error) return null;
   return (
-    <section className="doc-section" aria-label="라벨">
+    <section className="doc-section labels" aria-label="라벨">
       <h2>라벨</h2>
       {error && <Notice kind="error">{error}</Notice>}
-      {rows.length === 0 ? (
-        <p className="muted">라벨이 없다.</p>
-      ) : (
+      {rows.length > 0 && (
         <ul className="chips">
           {rows.map((l) => (
             <li key={l.id} className="chip">
@@ -48,7 +49,8 @@ export function Labels({ pageId, canWrite }: { pageId: string; canWrite: boolean
               {canWrite && (
                 <button
                   type="button"
-                  className="subtle sm"
+                  className="chip-x"
+                  title="떼기"
                   aria-label={`${l.name} 떼기`}
                   onClick={() =>
                     void api(`/api/pages/${pageId}/labels/${l.id}`, { method: 'DELETE' })
@@ -56,7 +58,7 @@ export function Labels({ pageId, canWrite }: { pageId: string; canWrite: boolean
                       .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
                   }
                 >
-                  떼기
+                  <CloseIcon />
                 </button>
               )}
             </li>
@@ -65,9 +67,10 @@ export function Labels({ pageId, canWrite }: { pageId: string; canWrite: boolean
       )}
       {canWrite && (
         <form className="inline-form" onSubmit={add}>
-          <Field id="label-name" label="라벨 붙이기">
-            <input id="label-name" className="w-m" value={name} onChange={(e) => setName(e.target.value)} placeholder="예: 회의록" />
-          </Field>
+          <label htmlFor="label-name" className="sr-only">
+            라벨 붙이기
+          </label>
+          <input id="label-name" className="w-s" value={name} onChange={(e) => setName(e.target.value)} placeholder="예: 회의록" />
           <button type="submit">붙이기</button>
         </form>
       )}

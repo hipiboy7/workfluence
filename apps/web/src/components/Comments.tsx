@@ -11,14 +11,14 @@ function Body({ doc }: { doc: DocNode }) {
 }
 
 /**
- * 댓글 (P3_설계서_Content 5절).
+ * 댓글 (P3_설계서_Content 5절 · F-029).
  *
  * 지울 수 있는지는 **서버가 내려 준 `canDelete`를 쓴다.** 화면이 규칙을 다시 구현하면
  * 서버와 어긋나고, 어긋난 쪽이 화면이면 "버튼은 있는데 눌러도 안 되는" 상태가 된다.
  *
- * 페이지 보기의 한 구획이다(P17 설계서 J.5.6). 답은 `.comment.reply`로 들인다(예전의 인라인 여백을 옮겼다). **지우기 전에 묻는다**(J.5.10) —
- * 화면에서 되살리는 길이 없다. 쓰는 칸의 보이는 이름은 `label`이 아니라 제목이다 — 쓰는 칸은 `contenteditable`이라 `label`이 묶이지 않는다
- * (J.7 — 예전의 `label`은 아무 칸도 가리키지 않았다). 칸의 이름은 편집기의 `aria-label`이 같은 글로 붙인다(FR-1820)
+ * 페이지 보기의 한 구획이다(P17 설계서 J.5.6). 이름과 개수 → 목록 → 쓰는 칸 → 등록 순서로 잇고, 비어 있고 쓸 수 없으면(읽기 오류가 없을 때)
+ * 구획을 그리지 않는다. 답은 `.comment.reply`로 들인다. **지우기 전에 묻는다**(J.5.10) — 화면에서 되살리는 길이 없다.
+ * 쓰는 칸 위의 "댓글 쓰기"·"답 쓰기" 제목은 `sr-only`로 남기고, 칸의 이름은 편집기의 `aria-label`이 같은 글로 붙인다(FR-1820)
  */
 export function Comments({ pageId, canWrite }: { pageId: string; canWrite: boolean }) {
   const [rows, setRows] = useState<CommentView[]>([]);
@@ -77,9 +77,8 @@ export function Comments({ pageId, canWrite }: { pageId: string; canWrite: boole
   const item = (c: CommentView, isReply: boolean) => (
     <li key={c.id} className={isReply ? 'comment reply' : 'comment'}>
       <div className="comment-meta actions">
-        <span>
-          {c.createdByName} · <time dateTime={c.createdAt}>{new Date(c.createdAt).toLocaleString('ko-KR')}</time>
-        </span>
+        <span className="who">{c.createdByName}</span>
+        <time dateTime={c.createdAt}>{new Date(c.createdAt).toLocaleString('ko-KR')}</time>
         {/* 대댓글은 한 단계까지다 (FR-421) — 답에는 답 버튼을 두지 않는다 */}
         {canWrite && !isReply && (
           <button type="button" className="subtle sm" onClick={() => setReplyTo(c.id)}>
@@ -87,7 +86,7 @@ export function Comments({ pageId, canWrite }: { pageId: string; canWrite: boole
           </button>
         )}
         {c.canDelete && (
-          <button type="button" className="danger sm" onClick={() => void remove(c)}>
+          <button type="button" className="subtle danger sm" onClick={() => void remove(c)}>
             삭제
           </button>
         )}
@@ -98,16 +97,13 @@ export function Comments({ pageId, canWrite }: { pageId: string; canWrite: boole
 
   const writeLabel = replyTo ? '답 쓰기' : '댓글 쓰기';
 
+  if (rows.length === 0 && !canWrite && !error) return null;
   return (
     <section className="doc-section" aria-label="댓글">
-      <h2>
-        댓글 {rows.length > 0 && <span className="muted small">{rows.length}</span>}
-      </h2>
+      <h2>댓글{rows.length > 0 && <span className="count">{rows.length}</span>}</h2>
       {dialog}
       {error && <Notice kind="error">{error}</Notice>}
-      {rows.length === 0 ? (
-        <p className="muted">댓글이 없다.</p>
-      ) : (
+      {rows.length > 0 && (
         <ul className="plain">
           {roots.map((c) => (
             <Fragment key={c.id}>
@@ -119,10 +115,10 @@ export function Comments({ pageId, canWrite }: { pageId: string; canWrite: boole
       )}
       {canWrite && (
         <form onSubmit={submit}>
-          <h3>{writeLabel}</h3>
+          <h3 className="sr-only">{writeLabel}</h3>
           {replyTo && (
             <p className="muted small">
-              답하는 중 ·{' '}
+              {rows.find((c) => c.id === replyTo)?.createdByName}님에게 답하는 중 ·{' '}
               <button type="button" className="subtle sm" onClick={() => setReplyTo(null)}>
                 취소
               </button>
@@ -132,7 +128,7 @@ export function Comments({ pageId, canWrite }: { pageId: string; canWrite: boole
             <Editor value={draft} onChange={setDraft} ariaLabel={writeLabel} toolbar="compact" />
           </div>
           <FormActions>
-            <button type="submit" className="primary">
+            <button type="submit">
               등록
             </button>
           </FormActions>

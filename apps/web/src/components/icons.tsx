@@ -5,9 +5,59 @@
 import type { ReactNode } from 'react';
 
 const Svg = ({ children, size = 18 }: { children: ReactNode; size?: number }) => (
-  <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+  <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
     {children}
   </svg>
+);
+
+/** workfluence 브랜드 마크 (B안 — 깊은 남색 배경에 문서 흐름과 황금빛 포인트) */
+export const BrandMark = ({ size = 24, light = false }: { size?: number; light?: boolean }) => (
+  <svg viewBox="0 0 28 28" width={size} height={size} aria-hidden="true" focusable="false" className="brand-mark">
+    <rect x="1" y="1" width="26" height="26" rx="7" fill={light ? '#ffffff' : '#142748'} />
+    <path
+      d="M6.5 9.5L10.3 19.5L14 11.8L17.7 19.5L21.5 9.5"
+      fill="none"
+      stroke={light ? '#142748' : '#ffffff'}
+      strokeWidth="2.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <circle cx="14" cy="7.2" r="1.6" fill="#d97706" />
+  </svg>
+);
+
+export const FileIcon = () => (
+  <Svg size={15}>
+    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+    <path d="M14 2v6h6" />
+  </Svg>
+);
+
+export const DownloadIcon = () => (
+  <Svg size={15}>
+    <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16" />
+  </Svg>
+);
+
+export const WideIcon = () => (
+  <Svg size={15}>
+    <path d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4" />
+  </Svg>
+);
+
+export const MoreIcon = () => (
+  <Svg size={16}>
+    <circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+    <circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none" />
+  </Svg>
+);
+
+export const SearchIcon = () => (
+  <Svg size={15}>
+    <circle cx="11" cy="11" r="7" />
+    <path d="M20 20l-3.8-3.8" />
+  </Svg>
 );
 
 /** 알림 — 종 모양 */
@@ -40,6 +90,13 @@ export const CopyIcon = () => (
 export const PlusIcon = () => (
   <Svg size={16}>
     <path d="M12 5v14M5 12h14" />
+  </Svg>
+);
+
+/** 닫기·떼기 — × 표시 (라벨 칩 떼기 등, 보조기기 이름과 함께 쓴다) */
+export const CloseIcon = () => (
+  <Svg size={14}>
+    <path d="M6 6l12 12M18 6L6 18" />
   </Svg>
 );
 

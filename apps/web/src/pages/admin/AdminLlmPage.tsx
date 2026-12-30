@@ -159,7 +159,7 @@ export function AdminLlmPage() {
               <th>주소</th>
               <th>API 키</th>
               <th>등록한 사람</th>
-              <th>조치</th>
+              <th className="num">조치</th>
             </tr>
           </thead>
           <tbody>

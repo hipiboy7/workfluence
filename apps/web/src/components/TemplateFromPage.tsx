@@ -95,7 +95,7 @@ export function TemplateFromPage({ page }: { page: PageView }) {
             </FormRow>
           </FormRows>
           <FormActions>
-            <button type="submit" className="primary">
+            <button type="submit">
               템플릿으로 저장
             </button>
           </FormActions>
