@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Client } from 'pg';
-import { cleanup, createAdmin, createMember } from './fixtures';
+import { cleanup, createAdmin, createMember, openDocMoreMenu, openNewPageForm } from './fixtures';
 
 /**
  * Phase 10 인수 기준 (scope-definition 5절, P10_설계서_Llm K.5).
@@ -251,6 +251,7 @@ test('위키 페이지를 마크다운으로 복사해 질문에 붙인다', asy
   const title = `복사할 문서 ${STAMP}`;
   await page.goto('/');
   await page.getByRole('link', { name: `${MEMBER.displayName}의 공간` }).click();
+  await openNewPageForm(page);
   await page.getByLabel('새 페이지 제목').fill(title);
   await page.getByRole('button', { name: '만들기', exact: true }).click();
   await expect(page.getByRole('heading', { name: '페이지 편집' })).toBeVisible();
@@ -263,12 +264,12 @@ test('위키 페이지를 마크다운으로 복사해 질문에 붙인다', asy
   // **Windows의 클립보드는 줄바꿈을 CRLF로 돌려준다** — 화면은 LF로 쓰는데 브라우저가 Windows 클립보드의 글 형식에 맞춰 바꾼다(Windows 체험
   // 워크플로에서 실측, T-063). 질문 칸(textarea)은 붙여 넣을 때 LF로 맞추므로 사람이 보는 결과는 같다 — 줄바꿈을 맞춰 견준다
   const readClipboard = async () => (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n');
-  await page.getByRole('button', { name: '마크다운 복사' }).click();
+  await (await openDocMoreMenu(page)).getByRole('menuitem', { name: '마크다운 복사' }).click();
   await expect(page.getByText('마크다운을 복사했다')).toBeVisible();
   const copied = await readClipboard();
   expect(copied).toBe(`# ${title}\n\n예산 초안을 검토한다`);
 
-  await page.getByRole('button', { name: '텍스트 복사' }).click();
+  await (await openDocMoreMenu(page)).getByRole('menuitem', { name: '텍스트 복사' }).click();
   await expect(page.getByText('텍스트를 복사했다')).toBeVisible();
   expect(await readClipboard()).toBe(`${title}\n\n예산 초안을 검토한다`);
 

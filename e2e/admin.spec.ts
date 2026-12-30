@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { cleanup, createAdmin, createMember, newAdmin } from './fixtures';
+import { cleanup, createAdmin, createMember, createTeamSpace, logoutFromMenu, newAdmin, openDocMoreMenu, openNewPageForm, openSpaceSettings } from './fixtures';
 
 const ADMIN = newAdmin('admin');
 
@@ -32,14 +32,14 @@ test('멘션 → 알림함 → 휴지통 복원 → 라벨', async ({ page }) =>
 
   // 1) 스페이스와 페이지를 만들고 동료를 Crew에 넣는다
   const spaceName = `E2E 관리 ${STAMP}`;
-  await page.goto('/');
-  await page.getByLabel('이름').fill(spaceName);
-  await page.getByRole('button', { name: '만들기', exact: true }).click();
-  await page.getByRole('link', { name: spaceName }).click();
+  await createTeamSpace(page, spaceName);
+  await openSpaceSettings(page);
   await page.getByLabel('아이디로 Crew 추가').fill(MATE.username);
   await page.getByRole('button', { name: '추가' }).click();
   await expect(page.getByText(MATE.displayName)).toBeVisible();
 
+  await page.getByRole('tab', { name: /문서/ }).click();
+  await openNewPageForm(page);
   await page.getByLabel('새 페이지 제목').fill(`정책 회의 ${STAMP}`);
   await page.getByRole('button', { name: '만들기', exact: true }).click();
   await page.locator('.editor .ProseMirror').click();
@@ -72,14 +72,14 @@ test('멘션 → 알림함 → 휴지통 복원 → 라벨', async ({ page }) =>
   await expect(page.getByRole('region', { name: '댓글' }).getByRole('button', { name: '삭제', exact: true })).toHaveCount(1);
   await expect(page.getByRole('region', { name: '댓글' }).getByText('확인 부탁')).toBeVisible();
 
-  // 4) 페이지를 지운다 (휴지통 확인용). 댓글에도 **삭제**가 있다 — 3단계가 저장된 댓글을 기다렸으니 여기서는 늘 둘이고, 페이지의 것은 머리 줄이라 문서
-  // 순서로 앞이다(T-071)
-  await page.getByRole('button', { name: '삭제', exact: true }).first().click();
+  // 4) 페이지를 지운다 (휴지통 확인용 — 더 보기 메뉴 안)
+  const more = await openDocMoreMenu(page);
+  await more.getByRole('menuitem', { name: '삭제' }).click();
   await expect(page).toHaveURL(/\/spaces\//);
 
   // 5) 동료로 들어가 **알림함**을 본다
   await page.goto('/');
-  await page.getByRole('button', { name: '로그아웃' }).click();
+  await logoutFromMenu(page);
   await login(page, MATE.username, MATE.password);
   // 알림은 **모든 화면 맨 위의 알림 영역**에 온다 (P17 F-010 8번) — 예전에는 스페이스 목록의 머리말 링크였다
   const bell = page.getByRole('button', { name: '알림 — 안 읽은 것 1건' });

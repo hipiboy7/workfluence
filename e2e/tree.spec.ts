@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { cleanup, createAdmin, newAdmin } from './fixtures';
+import { cleanup, createAdmin, createTeamSpace, newAdmin, openDocMoreMenu, openNewPageForm } from './fixtures';
 
 const ADMIN = newAdmin('tree');
 
@@ -24,11 +24,7 @@ async function login(page: Page, username: string, password: string) {
 test('하위 페이지를 만들고 옮긴다 — 트리가 새 자리와 들여쓰기로 그려진다 (FR-1500~1502)', async ({ page }) => {
   await login(page, ADMIN.username, ADMIN.password);
   const spaceName = `E2E 트리 ${Date.now()}`;
-  await page.goto('/');
-  await page.getByLabel('이름').fill(spaceName);
-  await page.getByRole('button', { name: '만들기', exact: true }).click();
-  await page.getByRole('link', { name: spaceName }).click();
-  await expect(page.getByRole('heading', { name: spaceName })).toBeVisible();
+  await createTeamSpace(page, spaceName);
   const spaceUrl = page.url();
   const tree = page.getByRole('list', { name: '페이지 트리' });
   // 그 페이지의 줄 — 트리는 목록 안의 목록이라 조상 줄도 그 이름을 담는다. 링크에서 가장 가까운 줄을 잡는다
@@ -38,15 +34,16 @@ test('하위 페이지를 만들고 옮긴다 — 트리가 새 자리와 들여
 
   // 맨 위에 둘을 만든다
   for (const title of ['회의록', '규정']) {
+    await openNewPageForm(page);
     await page.getByLabel('새 페이지 제목').fill(title);
     await page.getByRole('button', { name: '만들기', exact: true }).click();
     await expect(page.getByRole('heading', { name: '페이지 편집' })).toBeVisible();
     await page.goto(spaceUrl);
   }
 
-  // 1) 페이지 보기의 하위 페이지 만들기 → 스페이스 화면의 새 페이지 칸에 그 부모가 골라져 있다
+  // 1) 페이지 보기의 하위 페이지 → 스페이스 화면의 새 페이지 칸에 그 부모가 골라져 있다
   await tree.getByRole('link', { name: '회의록' }).click();
-  await page.getByRole('link', { name: '하위 페이지 만들기' }).click();
+  await page.getByRole('link', { name: '하위 페이지', exact: true }).click();
   await expect(page.getByLabel('위치').locator('option:checked')).toHaveText(/회의록/);
   await page.getByLabel('새 페이지 제목').fill('9월 회의');
   await page.getByRole('button', { name: '만들기', exact: true }).click();
@@ -59,9 +56,9 @@ test('하위 페이지를 만들고 옮긴다 — 트리가 새 자리와 들여
   await expect(line('규정')).toHaveCSS('margin-left', '0px');
   expect((await left('9월 회의')) - (await left('회의록'))).toBe(16);
 
-  // 2) 옮기기 — 9월 회의를 맨 위의 맨 앞으로
+  // 2) 옮기기 — 9월 회의를 맨 위의 맨 앞으로 (더 보기 메뉴)
   await tree.getByRole('link', { name: '9월 회의' }).click();
-  await page.getByRole('button', { name: '옮기기' }).click();
+  await (await openDocMoreMenu(page)).getByRole('menuitem', { name: '옮기기' }).click();
   const mover = page.getByRole('region', { name: '페이지 옮기기' });
   await mover.getByLabel('어디 아래로').selectOption({ label: '맨 위' });
   await mover.getByLabel('자리').selectOption({ label: '맨 앞' });
@@ -72,7 +69,7 @@ test('하위 페이지를 만들고 옮긴다 — 트리가 새 자리와 들여
 
   // 3) 회의록을 규정 아래로 — 자기와 그 아래는 새 부모 목록에 없다
   await tree.getByRole('link', { name: '회의록' }).click();
-  await page.getByRole('button', { name: '옮기기' }).click();
+  await (await openDocMoreMenu(page)).getByRole('menuitem', { name: '옮기기' }).click();
   await expect(mover.getByLabel('어디 아래로').locator('option')).toHaveText(['맨 위', '9월 회의', '규정']);
   await mover.getByLabel('어디 아래로').selectOption({ label: '규정' });
   await mover.getByRole('button', { name: '옮기기' }).click();

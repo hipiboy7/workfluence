@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { Client } from 'pg';
 import { readPresence } from '../apps/api/src/pages/domain/presence';
 import { CSRF_HEADER, CSRF_HEADER_VALUE, DOCUMENT_SCHEMA_VERSION } from '../packages/shared/src/constants';
-import { cleanup, createAdmin, createMember, newAdmin } from './fixtures';
+import { cleanup, createAdmin, createMember, createTeamSpace, newAdmin, openDocMoreMenu, openNewPageForm, openSpaceSettings } from './fixtures';
 
 const ADMIN = newAdmin('collab');
 const mate = { username: `e2e-collab-mate-${Date.now()}`, displayName: 'E2E 협업동료', password: 'E2e-Mate-2026!' };
@@ -39,13 +39,13 @@ test('두 사람이 같은 페이지를 동시에 고치면 서로 보이고, �
 
   // 팀 스페이스와 페이지를 만들고 동료를 Crew에 넣는다
   const spaceName = `협업 공간 ${Date.now()}`;
-  await a.goto('/');
-  await a.getByLabel('이름').fill(spaceName);
-  await a.getByRole('button', { name: '만들기', exact: true }).click();
-  await a.getByRole('link', { name: spaceName }).click();
+  await createTeamSpace(a, spaceName);
+  await openSpaceSettings(a);
   await a.getByLabel('아이디로 Crew 추가').fill(mate.username);
   await a.getByRole('button', { name: '추가' }).click();
 
+  await a.getByRole('tab', { name: '문서' }).click();
+  await openNewPageForm(a);
   const pageTitle = `협업 문서 ${Date.now()}`;
   await a.getByLabel('새 페이지 제목').fill(pageTitle);
   await a.getByRole('button', { name: '만들기', exact: true }).click();
@@ -99,11 +99,9 @@ test('두 버전을 골라 비교하고 HTML로 내보낸다', async ({ page }) 
   await login(page, ADMIN.username, ADMIN.password);
 
   const spaceName = `비교 공간 ${Date.now()}`;
-  await page.goto('/');
-  await page.getByLabel('이름').fill(spaceName);
-  await page.getByRole('button', { name: '만들기', exact: true }).click();
-  await page.getByRole('link', { name: spaceName }).click();
+  await createTeamSpace(page, spaceName);
 
+  await openNewPageForm(page);
   const pageTitle = `비교 문서 ${Date.now()}`;
   await page.getByLabel('새 페이지 제목').fill(pageTitle);
   await page.getByRole('button', { name: '만들기', exact: true }).click();
@@ -135,11 +133,12 @@ test('두 버전을 골라 비교하고 HTML로 내보낸다', async ({ page }) 
   await expect(page.locator('.diff')).not.toContainText('두 버전의 내용이 같다');
   await expect(page.locator('.diff .w-added, .diff .diff-added')).not.toHaveCount(0);
 
-  // 내보내기 — **파일로 내려와야 한다** (FR-730)
+  // 내보내기 — **파일로 내려와야 한다** (FR-730, 더 보기 메뉴)
   await page.goto(`/pages/${pageId}`);
+  const more = await openDocMoreMenu(page);
   const [download] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('link', { name: 'HTML로 내보내기' }).click(),
+    more.getByRole('menuitem', { name: 'HTML로 내보내기' }).click(),
   ]);
   expect(download.suggestedFilename()).toMatch(/\.html$/);
 });
@@ -157,12 +156,12 @@ test('A가 부르고 B가 마지막으로 고쳐도, 알림함은 A가 불렀다
 
   await login(a, ADMIN.username, ADMIN.password);
   const spaceName = `멘션 공간 ${Date.now()}`;
-  await a.goto('/');
-  await a.getByLabel('이름').fill(spaceName);
-  await a.getByRole('button', { name: '만들기', exact: true }).click();
-  await a.getByRole('link', { name: spaceName }).click();
+  await createTeamSpace(a, spaceName);
+  await openSpaceSettings(a);
   await a.getByLabel('아이디로 Crew 추가').fill(mate.username);
   await a.getByRole('button', { name: '추가' }).click();
+  await a.getByRole('tab', { name: '문서' }).click();
+  await openNewPageForm(a);
   await a.getByLabel('새 페이지 제목').fill(`멘션 문서 ${Date.now()}`);
   await a.getByRole('button', { name: '만들기', exact: true }).click();
   await expect(a.getByRole('heading', { name: '페이지 편집' })).toBeVisible();
@@ -205,10 +204,8 @@ test('A가 부르고 B가 마지막으로 고쳐도, 알림함은 A가 불렀다
 test('이메일 주소를 치고 정렬된 표·제목 붙은 링크·rel=opener 링크를 붙여 넣어도 저장된다 — 이메일은 링크가 되지 않는다', async ({ page }) => {
   await login(page, ADMIN.username, ADMIN.password);
   const spaceName = `맞춤 공간 ${Date.now()}`;
-  await page.goto('/');
-  await page.getByLabel('이름').fill(spaceName);
-  await page.getByRole('button', { name: '만들기', exact: true }).click();
-  await page.getByRole('link', { name: spaceName }).click();
+  await createTeamSpace(page, spaceName);
+  await openNewPageForm(page);
   await page.getByLabel('새 페이지 제목').fill(`맞춤 문서 ${Date.now()}`);
   await page.getByRole('button', { name: '만들기', exact: true }).click();
   await expect(page.getByText(/쓰는 대로 자동으로 저장된다/)).toBeVisible({ timeout: 15_000 });
@@ -268,12 +265,12 @@ test('조작한 연결이 보낸 것은 문서에 들어가지 않고 그 연결
   const b = await ctxB.newPage();
   await login(a, ADMIN.username, ADMIN.password);
   const spaceName = `관문 공간 ${Date.now()}`;
-  await a.goto('/');
-  await a.getByLabel('이름').fill(spaceName);
-  await a.getByRole('button', { name: '만들기', exact: true }).click();
-  await a.getByRole('link', { name: spaceName }).click();
+  await createTeamSpace(a, spaceName);
+  await openSpaceSettings(a);
   await a.getByLabel('아이디로 Crew 추가').fill(mate.username);
   await a.getByRole('button', { name: '추가' }).click();
+  await a.getByRole('tab', { name: '문서' }).click();
+  await openNewPageForm(a);
   await a.getByLabel('새 페이지 제목').fill(`관문 문서 ${Date.now()}`);
   await a.getByRole('button', { name: '만들기', exact: true }).click();
   await expect(a.getByRole('heading', { name: '페이지 편집' })).toBeVisible();
@@ -398,10 +395,7 @@ test('남은 옛 상태로 자동 저장이 멈추면 화면이 까닭을 말하
 
   await login(page, ADMIN.username, ADMIN.password);
   const spaceName = `옛 상태 공간 ${Date.now()}`;
-  await page.goto('/');
-  await page.getByLabel('이름').fill(spaceName);
-  await page.getByRole('button', { name: '만들기', exact: true }).click();
-  await page.getByRole('link', { name: spaceName }).click();
+  await createTeamSpace(page, spaceName);
   const spaceId = /\/spaces\/([0-9a-f-]+)/.exec(page.url())?.[1] ?? '';
   expect(spaceId).not.toBe('');
   // 편집 화면을 거치지 않고 만든다 — 열면 방이 생겨 아래에서 넣는 옛 상태를 읽지 않는다

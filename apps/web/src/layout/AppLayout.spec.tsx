@@ -95,41 +95,68 @@ describe('AppLayout — 위 막대 (J.3.2)', () => {
     expect(within(nav).getByRole('link', { name: '관리' }).getAttribute('href')).toBe('/admin/spaces');
   });
 
-  it('**이름과 한글 역할** — 코드(admin)를 보이지 않는다', async () => {
+  it('**계정 메뉴 안에 이름과 한글 역할** — 코드(admin)를 보이지 않는다 (F-030)', async () => {
     me = { ...me, displayName: '홍길동', role: 'admin' };
     renderAt();
     const banner = await screen.findByRole('banner');
-    expect(within(banner).getByText(/^홍길동님/).textContent).toBe('홍길동님 (관리자)');
+    const trigger = within(banner).getByRole('button', { name: /홍길동님/ });
+    expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
+    fireEvent.click(trigger);
+    const menu = within(banner).getByRole('menu', { name: '계정 메뉴' });
+    expect(menu.textContent).toContain('홍길동님');
+    expect(menu.textContent).toContain('관리자');
     expect(banner.textContent).not.toMatch(/\badmin\b/);
   });
 
   it.each([
     ['시스템 관리자', 'root' as const, '시스템 관리자'],
     ['일반 사용자', 'member' as const, '일반 사용자'],
-  ])('%s의 역할 글', async (_who, role, shown) => {
+  ])('%s의 역할 글이 계정 메뉴 안에 보인다', async (_who, role, shown) => {
     me = { ...me, role };
     renderAt();
     const banner = await screen.findByRole('banner');
-    expect(within(banner).getByText(/^김님/).textContent).toBe(`김님 (${shown})`);
+    fireEvent.click(within(banner).getByRole('button', { name: /김님/ }));
+    expect(within(banner).getByRole('menu', { name: '계정 메뉴' }).textContent).toContain(shown);
   });
 
   it.each([
     ['비밀번호가 있는 계정', true, true],
     ['사내 계정(비밀번호 없음 — IdP에서 바꾼다, P13 FR-1471)', false, false],
-  ])('%s → 비밀번호 변경이 보이는가 %s', async (_who, hasPassword, shown) => {
+  ])('%s → 계정 메뉴에 비밀번호 변경이 보이는가 %s', async (_who, hasPassword, shown) => {
     me = { ...me, hasPassword };
     renderAt();
     const banner = await screen.findByRole('banner');
-    await within(banner).findByRole('button', { name: '로그아웃' });
-    const link = within(banner).queryByRole('link', { name: '비밀번호 변경' });
+    fireEvent.click(within(banner).getByRole('button', { name: /김님/ }));
+    const menu = within(banner).getByRole('menu', { name: '계정 메뉴' });
+    expect(within(menu).getByRole('menuitem', { name: 'API 토큰' }).getAttribute('href')).toBe('/account/tokens');
+    expect(within(menu).getByRole('menuitem', { name: '로그아웃' })).toBeTruthy();
+    const link = within(menu).queryByRole('menuitem', { name: '비밀번호 변경' });
     expect(link !== null).toBe(shown);
     if (link) expect(link.getAttribute('href')).toBe('/change-password');
+  });
+
+  it('**계정 메뉴는 키보드(Enter·화살표·Esc)로 열고 이동하고 닫힌다** (F-030)', async () => {
+    renderAt();
+    const banner = await screen.findByRole('banner');
+    const trigger = within(banner).getByRole('button', { name: /김님/ });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    const menu = within(banner).getByRole('menu', { name: '계정 메뉴' });
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    const items = within(menu).getAllByRole('menuitem');
+    await waitFor(() => expect(document.activeElement).toBe(items[0]));
+    fireEvent.keyDown(menu, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(items[1]);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(within(banner).queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 
   it('**로그아웃을 누르면 서버 세션을 끊고 로그인 화면으로 간다**', async () => {
     renderAt();
     const banner = await screen.findByRole('banner');
-    fireEvent.click(within(banner).getByRole('button', { name: '로그아웃' }));
+    fireEvent.click(within(banner).getByRole('button', { name: /김님/ }));
+    fireEvent.click(within(banner).getByRole('menuitem', { name: '로그아웃' }));
     expect(await screen.findByText('로그인 화면')).toBeTruthy();
     expect(calls).toContainEqual({ method: 'POST', url: '/api/auth/logout' });
   });

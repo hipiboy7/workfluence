@@ -1,6 +1,6 @@
 import { CSRF_HEADER, CSRF_HEADER_VALUE, DOCUMENT_SCHEMA_VERSION } from '@workfluence/shared';
 import { expect, test, type Page } from '@playwright/test';
-import { cleanup, createAdmin, newAdmin } from './fixtures';
+import { cleanup, createAdmin, createTeamSpace, newAdmin } from './fixtures';
 
 const ROOT = newAdmin('layout');
 
@@ -73,9 +73,7 @@ test('PC 폭에서 모든 주요 화면이 넓고 가로로 넘치지 않으며,
 
   // 스페이스·페이지를 만든다 — 스페이스 안의 화면(트리·보기·편집·이력)을 열기 위해
   const spaceName = `E2E 레이아웃 ${Date.now()}`;
-  await page.getByLabel('이름').fill(spaceName);
-  await page.getByRole('button', { name: '만들기', exact: true }).click();
-  await page.getByRole('link', { name: spaceName }).click();
+  await createTeamSpace(page, spaceName);
   const spaceId = /\/spaces\/([0-9a-f-]+)/.exec(page.url())?.[1] ?? '';
   expect(spaceId).not.toBe('');
   const body = (text: string) => ({ type: 'paragraph', content: [{ type: 'text', text }] });
@@ -92,10 +90,10 @@ test('PC 폭에서 모든 주요 화면이 넓고 가로로 넘치지 않으며,
 
   // `ready` — 데이터가 왔다는 표시(표·목록·빈 상태·본문). 검색은 찾을 말이 없으면 칸만 있다
   const screens: { name: string; path: string; table?: boolean; ready?: string }[] = [
-    { name: 'home', path: '/', table: true, ready: 'table, .empty-state' },
-    // 팀 스페이스라 Crew 표가 있다
-    { name: 'space', path: `/spaces/${spaceId}`, table: true, ready: 'table' },
-    { name: 'page-view', path: `/pages/${pageId}`, ready: '.doc .editor' },
+    { name: 'home', path: '/', table: true, ready: '.space-grid, .empty-state' },
+    // 시안 B: 스페이스 첫 화면은 문서 목록이 기본 탭이다
+    { name: 'space', path: `/spaces/${spaceId}`, table: true, ready: '[data-space-docs]' },
+    { name: 'page-view', path: `/pages/${pageId}`, ready: '.doc-main .editor' },
     { name: 'page-edit', path: `/pages/${pageId}/edit`, ready: '.paper .editor' },
     { name: 'history', path: `/pages/${pageId}/history`, table: true, ready: '.row-list' },
     { name: 'search', path: '/search', table: true },
@@ -123,21 +121,22 @@ test('PC 폭에서 모든 주요 화면이 넓고 가로로 넘치지 않으며,
     }
   }
 
-  // 편집 화면의 두 칸 — 테두리가 종이(흰 바탕)와 3:1 이상 (4번)
+  // 편집 화면의 종이 한 장(F-030 시안 B): 제목 칸은 평소 아래 선(3:1 이상), 초점이 오면 네 변 테두리(3:1 이상)가 보인다
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(`/pages/${pageId}/edit`);
   await expect(page.getByRole('heading', { name: '페이지 편집' })).toBeVisible();
   const title = page.getByLabel('제목', { exact: true });
   const editor = page.getByRole('textbox', { name: '본문' });
   await expect(editor).toBeVisible();
-  for (const [name, el] of [
-    ['제목 칸', title],
-    ['본문 칸', editor],
-  ] as const) {
-    const { border, bg } = await el.evaluate((node) => {
-      const paper = node.closest('.paper') ?? document.body;
-      return { border: getComputedStyle(node).borderTopColor, bg: getComputedStyle(paper).backgroundColor };
-    });
-    expect(contrast(border, bg), `${name} 테두리 대비`).toBeGreaterThanOrEqual(3);
-  }
+  const restBorder = await title.evaluate((node) => {
+    const paper = node.closest('.paper') ?? document.body;
+    return { border: getComputedStyle(node).borderBottomColor, bg: getComputedStyle(paper).backgroundColor };
+  });
+  expect(contrast(restBorder.border, restBorder.bg), '제목 칸 아래 선 대비').toBeGreaterThanOrEqual(3);
+  await title.focus();
+  const focusBorder = await title.evaluate((node) => {
+    const paper = node.closest('.paper') ?? document.body;
+    return { border: getComputedStyle(node).borderTopColor, bg: getComputedStyle(paper).backgroundColor };
+  });
+  expect(contrast(focusBorder.border, focusBorder.bg), '제목 칸 초점 테두리 대비').toBeGreaterThanOrEqual(3);
 });

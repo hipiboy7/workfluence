@@ -265,7 +265,9 @@ describe('AdminUsersPage — 찾기·거르기·더 보기 (P13 C.6, FR-1450~145
     expect(screen.getByText('user001')).toBeTruthy();
     expect(calls.some((c) => c.url.includes('q=user001'))).toBe(true);
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
-    fireEvent.change(screen.getByRole('combobox', { name: '상태' }), { target: { value: 'suspended' } });
+    // 상태 거르기는 1클릭 세그먼트 단추다 (F-030)
+    const statusGroup = screen.getByRole('group', { name: '상태' });
+    fireEvent.click(within(statusGroup).getByRole('button', { name: '정지' }));
     await screen.findByText('gone');
     await waitFor(() => expect(screen.queryByText('user001')).toBeNull());
     expect(calls.some((c) => c.url.includes('status=suspended'))).toBe(true);
@@ -346,8 +348,8 @@ describe('AdminUsersPage — 정지 (P13 C.5, FR-1441)', () => {
     renderPage();
     await screen.findByText('alice');
     const stop = rowButton('alice', '정지')!;
-    // 정지는 위험 단추다 (J.5.2)
-    expect(stop.className).toBe('danger sm');
+    // 정지는 가벼운 위험 단추다 (F-030)
+    expect(stop.className).toBe('subtle danger sm');
     await waitFor(() => expect(stop.disabled).toBe(false));
     fireEvent.click(stop);
     const dialog = await screen.findByRole('dialog', { name: '이 사용자를 정지할까요?' });
@@ -422,7 +424,7 @@ describe('AdminUsersPage — 화면 체계 (P17 J.6 관리 다섯)', () => {
     renderPage();
     await screen.findByText('alice');
     const reset = rowButton('alice', '비밀번호 초기화')!;
-    expect(reset.className).toBe('danger sm');
+    expect(reset.className).toBe('subtle danger sm');
     await waitFor(() => expect(reset.disabled).toBe(false));
     fireEvent.click(reset);
     const dialog = await screen.findByRole('dialog', { name: '이 사용자의 비밀번호를 초기화할까요?' });

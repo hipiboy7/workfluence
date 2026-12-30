@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { confirmInDialog, cleanup, createAdmin, createMember, newAdmin } from './fixtures';
+import { confirmInDialog, cleanup, createAdmin, createMember, createTeamSpace, newAdmin, openNewPageForm, openSpaceSettings } from './fixtures';
 
 const ADMIN = newAdmin('spaces');
 const MATE = { username: `e2e-sp-mate-${Date.now()}`, displayName: 'E2E 스페이스 동료', password: 'E2e-Mate-2026!' };
@@ -37,11 +37,9 @@ test('관리자가 스페이스를 찾아 중지하고 다시 쓰게 하며, 분
   await page.getByRole('button', { name: '만들기', exact: true }).click();
   await expect(page.getByLabel(`분류 ${category} 이름`)).toBeVisible();
 
-  // 2) 팀 스페이스를 만들고 — Crew를 viewer로 넣고 editor로 바꾼다
-  await page.goto('/');
-  await page.getByLabel('이름').fill(spaceName);
-  await page.getByRole('button', { name: '만들기', exact: true }).click();
-  await page.getByRole('link', { name: spaceName }).click();
+  // 2) 팀 스페이스를 만들고 — Crew를 viewer로 넣고 editor로 바꾼다 (설정 탭)
+  await createTeamSpace(page, spaceName);
+  await openSpaceSettings(page);
   await page.getByLabel('아이디로 Crew 추가').fill(MATE.username);
   await page.getByLabel('역할', { exact: true }).selectOption('viewer');
   await page.getByRole('button', { name: '추가' }).click();
@@ -56,8 +54,8 @@ test('관리자가 스페이스를 찾아 중지하고 다시 쓰게 하며, 분
   await manage.getByLabel('설명').fill('관리 화면에서 적은 설명');
   await manage.getByRole('button', { name: '저장' }).click();
   await expect(manage.getByRole('status')).toHaveText('저장했다.');
-  // 왼쪽 칸에도 "팀 · 키"가 있다 — 본문의 메타만 본다 (P17 J.3.3)
-  await expect(page.getByRole('main').getByText(`팀 · `).first()).toContainText(category);
+  // 머리 위쪽 요약 줄에 분류가 표시된다 (F-030 시안 B)
+  await expect(page.locator('.space-eyebrow')).toContainText(category);
 
   // 4) 모든 스페이스에서 찾아 중지한다 — 한 번 더 묻는다. **찾기가 줄을 좁힌다** — 찾기 전에는 여럿(관리자의 개인 스페이스만 해도 하나 더), 찾은 뒤에는 하나
   await page.goto('/admin/spaces');
@@ -76,9 +74,10 @@ test('관리자가 스페이스를 찾아 중지하고 다시 쓰게 하며, 분
   // 관리자가 만든 공간이다 — 주인으로서 건 중지다 (P15 A.1-5)
   await expect(row.locator('td').nth(3)).toHaveText('중지 주인이 걸었다');
 
-  // 중지된 스페이스는 읽기만 된다 — 새 페이지 칸이 없다
+  // 중지된 스페이스는 읽기만 된다 — 새 페이지 단추·칸이 없다
   await row.getByRole('link', { name: spaceName }).click();
   await expect(page.getByText('중지됨 — 읽기만 된다')).toBeVisible();
+  await expect(page.getByRole('button', { name: /새 페이지/ })).toHaveCount(0);
   await expect(page.getByLabel('새 페이지 제목')).toHaveCount(0);
 
   // 5) 분류를 지운다 — 쓰는 스페이스가 몇 개 분류 없음이 되는지 묻고, 그 스페이스는 분류 없음이 된다 (P15 FR-1622·1624)
@@ -96,5 +95,6 @@ test('관리자가 스페이스를 찾아 중지하고 다시 쓰게 하며, 분
   await row.getByRole('button', { name: '다시 쓰기' }).click();
   await expect(row.getByRole('button', { name: '중지' })).toBeVisible();
   await row.getByRole('link', { name: spaceName }).click();
+  await openNewPageForm(page);
   await expect(page.getByLabel('새 페이지 제목')).toBeVisible();
 });

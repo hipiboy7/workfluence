@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { confirmInDialog, cleanup, createAdmin, createMember, newAdmin } from './fixtures';
+import { confirmInDialog, cleanup, createAdmin, createMember, logoutFromMenu, newAdmin, openAccountMenu } from './fixtures';
 
 const ADMIN = newAdmin('auth');
 
@@ -46,8 +46,8 @@ test('가입 요청 → 승인 → 로그인 → 비밀번호 변경', async ({ 
   await row.getByRole('button', { name: '승인' }).click();
   await expect(row.getByText('활성')).toBeVisible();
 
-  // 로그아웃은 모든 화면의 위 막대에 있다 (P17 J.3.2)
-  await page.getByRole('button', { name: '로그아웃' }).click();
+  // 로그아웃은 모든 화면의 위 막대 계정 메뉴 안에 있다 (F-030 시안 B)
+  await logoutFromMenu(page);
 
   // 4) 승인 후 로그인된다
   await expect(page).toHaveURL(/\/login/);
@@ -59,8 +59,9 @@ test('가입 요청 → 승인 → 로그인 → 비밀번호 변경', async ({ 
   // 5) 일반 사용자에게는 관리 메뉴가 보이지 않는다 — 판정은 shared의 can()이 한다
   await expect(page.getByRole('link', { name: '사용자 관리' })).toHaveCount(0);
 
-  // 6) 비밀번호 변경
-  await page.getByRole('link', { name: '비밀번호 변경' }).click();
+  // 6) 비밀번호 변경 (위 막대 계정 메뉴 안)
+  const accountMenu = await openAccountMenu(page);
+  await accountMenu.getByRole('menuitem', { name: '비밀번호 변경' }).click();
   // 칸은 셋이고 칸마다 눈 모양 단추가 있다("… 보이기") — 이름은 정확히 찾는다(T-068)
   await page.getByLabel('현재 비밀번호', { exact: true }).fill(member.password);
   await page.getByLabel('새 비밀번호', { exact: true }).fill('E2e-Changed-2026!');
@@ -70,7 +71,7 @@ test('가입 요청 → 승인 → 로그인 → 비밀번호 변경', async ({ 
   // 성공하면 홈(h1 "스페이스")으로 간다. 그리고 옛 비밀번호는 거절되고 새 비밀번호로 들어온다
   await expect.poll(() => new URL(page.url()).pathname).toBe('/');
   await expect(page.getByRole('heading', { level: 1, name: '스페이스', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '로그아웃' }).click();
+  await logoutFromMenu(page);
   await expect(page).toHaveURL(/\/login/);
   await page.getByLabel('아이디').fill(member.username);
   await page.getByLabel('비밀번호').fill(member.password);
@@ -108,8 +109,10 @@ test('사내 계정(모의 OIDC)으로 로그인한다', async ({ page }) => {
   await button.click();
   // start → callback → / 까지 서버 리다이렉트를 따라간다
   await expect(page.getByText('idp.dev님')).toBeVisible();
-  // 위 막대의 역할은 한글이다 (P17 J.9-9)
-  await expect(page.getByText('일반 사용자')).toBeVisible();
+  // 계정 메뉴 안에 한글 역할이 보이고, 사내 계정(비밀번호 없음)에는 비밀번호 변경이 없다
+  const menu = await openAccountMenu(page);
+  await expect(menu.getByText('일반 사용자')).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: '비밀번호 변경' })).toHaveCount(0);
 });
 
 test('관리자가 잠금 해제·비밀번호 초기화·역할 변경을 한다', async ({ page }) => {

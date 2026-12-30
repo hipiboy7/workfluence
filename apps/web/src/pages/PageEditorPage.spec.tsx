@@ -210,10 +210,11 @@ describe('PageEditorPage — 편집 화면의 모양 (P17 J.6 · FR-1860)', () =
     expect(within(bar).getByRole('button', { name: '저장하고 보기로' }).className).toBe('primary');
 
     const paper = container.querySelector<HTMLElement>('.edit-canvas > .paper')!;
-    expect(paper.className).toBe('paper');
+    expect(paper.className).toBe('paper paper-sheet');
     expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual(['페이지 편집']);
+    expect(screen.getByRole('heading', { level: 1 }).className).toBe('sr-only');
     expect(paper.contains(titleBox())).toBe(true);
-    expect(titleBox().className).toBe('title-input');
+    expect(titleBox().className).toBe('title-input sheet-title');
     const crumbs = await within(paper).findByRole('navigation', { name: '현재 위치' });
     expect(within(crumbs).getByRole('link', { name: '회의 공간' }).getAttribute('href')).toBe('/spaces/s1');
     expect(within(crumbs).getByText('옛 제목').getAttribute('aria-current')).toBe('page');
@@ -223,7 +224,7 @@ describe('PageEditorPage — 편집 화면의 모양 (P17 J.6 · FR-1860)', () =
 
     // 넓게 보기는 보기 화면과 같은 값이다 — 종이가 넓어진다
     fireEvent.click(within(bar).getByRole('button', { name: '넓게 보기' }));
-    expect(paper.className).toBe('paper wide');
+    expect(paper.className).toBe('paper paper-sheet wide');
     expect(window.localStorage.getItem('wf:read-wide')).toBe('1');
   });
 
