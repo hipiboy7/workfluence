@@ -1,8 +1,15 @@
 import { CSRF_HEADER, CSRF_HEADER_VALUE, DOCUMENT_SCHEMA_VERSION } from '@workfluence/shared';
 import { expect, test, type Page } from '@playwright/test';
-import { cleanup, createAdmin, createTeamSpace, newAdmin } from './fixtures';
+import { cleanup, createAdmin, createMember, createTeamSpace, newAdmin } from './fixtures';
 
 const ROOT = newAdmin('layout');
+const LONG_STAMP = Date.now();
+const LONG_USER = {
+  username: `e2e-very-long-username-for-table-overflow-check-${LONG_STAMP}`,
+  displayName: '긴계정사용자',
+  email: `very.long.department.email.address.${LONG_STAMP}@subdomain.example.internal`,
+  password: 'E2e-Long-2026!',
+};
 
 /**
  * Phase 17 화면 전면의 기계 판정 (P17 설계서 J.8, FR-1851·1856·1860) — 사용자의 2번("모바일처럼 굉장히 좁음")과 4번("입력하는 창이 구분되어야 함")을
@@ -16,8 +23,9 @@ const ROOT = newAdmin('layout');
 
 test.beforeAll(async () => {
   await createAdmin(ROOT, 'root');
+  await createMember(LONG_USER);
 });
-test.afterAll(() => cleanup([ROOT.username]));
+test.afterAll(() => cleanup([ROOT.username, LONG_USER.username]));
 
 /** 색 문자열(rgb/rgba) → 상대 휘도 (WCAG 2.x) */
 function luminance(color: string): number {
@@ -77,12 +85,27 @@ test('PC 폭에서 모든 주요 화면이 넓고 가로로 넘치지 않으며,
   const spaceId = /\/spaces\/([0-9a-f-]+)/.exec(page.url())?.[1] ?? '';
   expect(spaceId).not.toBe('');
   const body = (text: string) => ({ type: 'paragraph', content: [{ type: 'text', text }] });
+  const heading = (level: number, text: string) => ({ type: 'heading', attrs: { level }, content: text ? [{ type: 'text', text }] : [] });
+  const filler = (n: number) => Array.from({ length: n }, (_, i) => body(`절 본문 문단 ${i + 1} — 긴 문서 스크롤과 목차 동작을 확인하기 위한 합성 문장이다. `.repeat(4)));
   const created = await page.request.post('/api/pages', {
     headers: { [CSRF_HEADER]: CSRF_HEADER_VALUE },
     data: {
       spaceId,
       title: '레이아웃 확인 문서',
-      content: { type: 'doc', attrs: { schemaVersion: DOCUMENT_SCHEMA_VERSION }, content: [body('본문 한 줄은 읽기 폭에서 접힌다. '.repeat(12)), body('둘째 문단')] },
+      content: {
+        type: 'doc',
+        attrs: { schemaVersion: DOCUMENT_SCHEMA_VERSION },
+        content: [
+          heading(2, '1. 개요'),
+          body('본문 한 줄은 읽기 폭에서 접힌다. '.repeat(12)),
+          ...filler(12),
+          heading(2, ''),
+          heading(2, '2. 세부 절차'),
+          ...filler(14),
+          heading(2, '3. 마무리'),
+          ...filler(14),
+        ],
+      },
     },
   });
   expect(created.ok()).toBe(true);
@@ -139,4 +162,49 @@ test('PC 폭에서 모든 주요 화면이 넓고 가로로 넘치지 않으며,
     return { border: getComputedStyle(node).borderTopColor, bg: getComputedStyle(paper).backgroundColor };
   });
   expect(contrast(focusBorder.border, focusBorder.bg), '제목 칸 초점 테두리 대비').toBeGreaterThanOrEqual(3);
+
+  // 시안 B 고침 1.1·1.2: 1440px에서 자동 목차를 누르면 제목이 위 막대 아래에 보이고, 스크롤된 상태에서도 목차가 화면 안에 남는다
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/pages/${pageId}`);
+  await settle(page, '.doc-main .editor');
+  const toc = page.getByRole('navigation', { name: '이 문서의 목차' });
+  await expect(toc).toBeVisible();
+  await toc.getByRole('button', { name: '3. 마무리' }).click();
+  const topbarBottom = (await page.locator('header.topbar').boundingBox())!.height;
+  const thirdHeading = page.locator('.doc-main .editor.readonly .ProseMirror h2', { hasText: '3. 마무리' });
+  await expect
+    .poll(async () => {
+      const box = await thirdHeading.boundingBox();
+      return box ? box.y : -1;
+    })
+    .toBeGreaterThanOrEqual(topbarBottom);
+  await expect
+    .poll(async () => {
+      const box = await thirdHeading.boundingBox();
+      return box ? box.y : 9999;
+    })
+    .toBeLessThan(300);
+  const tocBox = (await toc.boundingBox())!;
+  expect(tocBox.y, '스크롤 뒤 목차 상단이 위 막대 아래에 있음').toBeGreaterThanOrEqual(topbarBottom);
+  expect(tocBox.y + tocBox.height, '스크롤 뒤 목차가 화면 안에 있음').toBeLessThanOrEqual(900);
+
+  // 시안 B 고침 2: 1280px·1440px 사용자 관리 표가 긴 아이디·email로도 넘치지 않는다
+  for (const w of [1280, 1440]) {
+    await page.setViewportSize({ width: w, height: 900 });
+    await page.goto(`/admin/users?q=${encodeURIComponent(LONG_USER.username)}`);
+    await settle(page, 'tbody tr');
+    await expect(page.getByText(LONG_USER.username)).toBeVisible();
+    const overflow = await page.locator('.table-scroll').evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
+    expect(overflow.sw, `사용자 관리 표@${w}: scrollWidth <= clientWidth`).toBeLessThanOrEqual(overflow.cw);
+  }
+
+  // 시안 B 고침 5.2: 홈 카드의 "열기 →" 자리를 눌러도 그 스페이스로 이동한다 (제목 링크 `::after`가 카드 전체를 덮으므로 좌표로 클릭)
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await settle(page, '.space-grid');
+  const card = page.locator('article.space-card', { hasText: spaceName });
+  await expect(card).toBeVisible();
+  const arrowBox = (await card.locator('.space-card-arrow').boundingBox())!;
+  await page.mouse.click(arrowBox.x + arrowBox.width / 2, arrowBox.y + arrowBox.height / 2);
+  await expect(page).toHaveURL(new RegExp(`/spaces/${spaceId}$`));
 });

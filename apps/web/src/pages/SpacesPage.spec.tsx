@@ -114,6 +114,38 @@ describe('SpacesPage — 홈 (P17 J.6 · F-030)', () => {
     expect(screen.getAllByRole('button', { name: /팀 스페이스 만들기/ }).length).toBeGreaterThanOrEqual(1);
   });
 
+  it('**설명이 비어 있으면 설명 줄을 그리지 않는다** — "설명이 등록되지 않은 스페이스다."를 보이지 않는다', async () => {
+    personal = [space({ id: 'p1', key: 'KIM1', name: '김의 공간', kind: 'personal', description: '' })];
+    renderPage();
+    const link = await screen.findByRole('link', { name: '김의 공간' });
+    const card = link.closest('article')!;
+    expect(card.textContent).not.toContain('설명이 등록되지 않은 스페이스다');
+    expect(card.querySelector('.space-card-desc')).toBeNull();
+  });
+
+  it('**스페이스가 있는데 거르기 결과만 비면 "아직 스페이스가 없다." 대신 거르기 안내를 보이고 전체 보기로 돌아간다**', async () => {
+    renderPage();
+    await screen.findByRole('link', { name: '김의 공간' });
+    const scopeBar = screen.getByRole('group', { name: '스페이스 종류 거르기' });
+    fireEvent.click(within(scopeBar).getByRole('button', { name: '팀 0' }));
+    expect(screen.queryByText('아직 스페이스가 없다.')).toBeNull();
+    expect(screen.getByText('참여 중인 팀 스페이스가 없다.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '전체 보기' }));
+    expect(screen.getByRole('link', { name: '김의 공간' })).toBeTruthy();
+  });
+
+  it('**개인으로 거른 채 팀 스페이스를 만들면 전체로 돌려 방금 만든 스페이스가 바로 보인다**', async () => {
+    renderPage();
+    await screen.findByRole('link', { name: '김의 공간' });
+    const scopeBar = screen.getByRole('group', { name: '스페이스 종류 거르기' });
+    fireEvent.click(within(scopeBar).getByRole('button', { name: '개인 1' }));
+    fireEvent.click(screen.getByRole('button', { name: /팀 스페이스 만들기/ }));
+    fireEvent.change(screen.getByLabelText('이름'), { target: { value: '새 팀' } });
+    fireEvent.click(within(screen.getByRole('form', { name: '팀 스페이스 만들기' })).getByRole('button', { name: '만들기' }));
+    expect(await screen.findByRole('link', { name: '새 팀' })).toBeTruthy();
+    expect(within(scopeBar).getByRole('button', { name: /^전체 / }).getAttribute('aria-pressed')).toBe('true');
+  });
+
   it('**팀 스페이스 만들기는 머리 단추로 펼친다** — 라벨 "이름"으로 쓰고 "만들기"를 누르면 만들고 폼을 닫는다', async () => {
     renderPage();
     await screen.findByRole('link', { name: '김의 공간' });

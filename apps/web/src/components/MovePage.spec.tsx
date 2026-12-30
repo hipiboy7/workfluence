@@ -142,4 +142,10 @@ describe('MovePage — 새 부모와 자리', () => {
     fireEvent.click(await screen.findByRole('button', { name: '닫기' }));
     expect(onCancel).toHaveBeenCalled();
   });
+
+  it('**열리면 트리를 읽은 뒤 "어디 아래로" 칸으로 초점이 간다**', async () => {
+    render(<MovePage page={tree[0]} onMoved={vi.fn()} onCancel={vi.fn()} />);
+    const parent = await screen.findByLabelText('어디 아래로');
+    await waitFor(() => expect(document.activeElement).toBe(parent));
+  });
 });

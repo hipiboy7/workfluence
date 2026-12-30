@@ -240,6 +240,67 @@ describe('SpacePage — 머리와 왼쪽 칸 (P17 J.3.3·J.3.5 · F-030)', () =>
     await new Promise((r) => setTimeout(r, 30));
     expect(document.activeElement).toBe(kim);
   });
+
+  it('**새 페이지 칸이 이미 열린 채 왼쪽 칸의 새 페이지(`#new-page`)를 다시 눌러도 제목 칸으로 초점이 간다**', async () => {
+    render(
+      <MemoryRouter initialEntries={['/spaces/s1']}>
+        <AuthProvider>
+          <Routes>
+            <Route
+              path="/spaces/:id"
+              element={
+                <>
+                  <SpacePage />
+                  <Link to="/spaces/s1#new-page">사이드 새 페이지</Link>
+                </>
+              }
+            />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    await openNewPageForm();
+    const box = await screen.findByLabelText('새 페이지 제목');
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    const filter = screen.getByLabelText('이 스페이스에서 문서 찾기');
+    filter.focus();
+    expect(document.activeElement).toBe(filter);
+
+    fireEvent.click(screen.getByRole('link', { name: '사이드 새 페이지' }));
+    await waitFor(() => expect(document.activeElement).toBe(box));
+  });
+
+  it('**새 페이지 칸이 열린 채 `#new-page`를 눌렀던 뒤 설정 탭에 갔다가 문서 탭을 눌러도 제목 칸이 초점을 빼앗지 않는다**', async () => {
+    render(
+      <MemoryRouter initialEntries={['/spaces/s1']}>
+        <AuthProvider>
+          <Routes>
+            <Route
+              path="/spaces/:id"
+              element={
+                <>
+                  <SpacePage />
+                  <Link to="/spaces/s1#new-page">사이드 새 페이지</Link>
+                </>
+              }
+            />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    await openNewPageForm();
+    await screen.findByLabelText('새 페이지 제목');
+    // 칸이 이미 열린 상태에서 다시 #new-page 진입 — 옛 코드에서는 wantFocus가 true로 남았다
+    fireEvent.click(screen.getByRole('link', { name: '사이드 새 페이지' }));
+
+    await openSettingsTab();
+    const docsTab = screen.getByRole('tab', { name: /문서/ });
+    docsTab.focus();
+    fireEvent.click(docsTab);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(document.activeElement).toBe(docsTab);
+    expect(document.activeElement).not.toBe(screen.getByLabelText('새 페이지 제목'));
+  });
 });
 
 describe('SpacePage — 다시 읽을 때 (Crew를 바꾼 뒤)', () => {
