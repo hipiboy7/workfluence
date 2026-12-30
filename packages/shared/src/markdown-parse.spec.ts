@@ -489,6 +489,13 @@ describe('성능 — 끝없이 오래 걸리는 입력이 없다', () => {
     });
   });
 
+  it('긴 ~ 울타리 뒤 U+2028 — 울타리 정규식이 되돌아가지 않고 1초 안에 끝난다', () => {
+    within(1000, () => {
+      const r = parseMarkdown(`${'~'.repeat(DOS_SPACES)}\u2028`);
+      expect(r.ok).toBe(true);
+    });
+  });
+
   it('노드 상한을 넘는 큰 표 — 본문·머리 줄 모두 칸을 만들기 전에 1초 안에 거절하고 입력을 되읊지 않는다', () => {
     const secret = '비밀머리칸999';
     const head = `|${secret}${'|a'.repeat(799)}|`;
@@ -522,7 +529,7 @@ describe('성능 — 끝없이 오래 걸리는 입력이 없다', () => {
     if (r.ok) expect(r.doc.content?.[0].content?.length).toBe(2_000);
   });
 
-  it('의미 고정 — 닫는 # 떼기·줄 끝 빈칸·비공백 문자 유지', () => {
+  it('의미 고정 — 닫는 # 떼기·줄 끝 빈칸·비공백 문자·~ 울타리 언어 유지', () => {
     expect(body('# a #')).toEqual([{ type: 'heading', attrs: { level: 1 }, content: [t('a')] }]);
     expect(body('# a#')).toEqual([{ type: 'heading', attrs: { level: 1 }, content: [t('a#')] }]);
     expect(body('# #')).toEqual([{ type: 'heading', attrs: { level: 1 } }]);
@@ -530,6 +537,8 @@ describe('성능 — 끝없이 오래 걸리는 입력이 없다', () => {
     expect(body('가  \n나')).toEqual([p(t('가'), { type: 'hardBreak' }, t('나'))]);
     expect(body('가 \n나')).toEqual([p(t('가 나'))]);
     expect(body('가\u00A0')).toEqual([p(t('가\u00A0'))]);
+    expect(body('~~~js\na\n~~~')).toEqual([{ type: 'codeBlock', attrs: { language: 'js' }, content: [t('a')] }]);
+    expect(body('~~~ js x\na\n~~~')).toEqual([{ type: 'codeBlock', attrs: { language: 'js' }, content: [t('a')] }]);
   });
 });
 
