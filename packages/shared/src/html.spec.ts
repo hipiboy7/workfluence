@@ -272,4 +272,10 @@ describe('그림·안내 상자·목차·할 일 (P22 FR-2550)', () => {
     expect(out).toContain(`src="${PNG}"`);
     expect(out).toContain('.wf-callout');
   });
+
+  it('**내보낸 문서는 늘 밝게다** — 만든 사람이 어둡게로 보고 있어도 밖에서 여는 파일은 테마를 모른다 (P24 FR-2707)', () => {
+    const out = renderExportDocument({ title: 'T', doc: doc(p(t('글'))), exportedAt: 'now' });
+    expect(out).toContain(':root { color-scheme: light }');
+    expect(out).not.toMatch(/prefers-color-scheme|data-theme|var\(--/);
+  });
 });

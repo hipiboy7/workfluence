@@ -376,22 +376,24 @@ export function LlmPage() {
         ) : !id ? (
           <>
             <EmptyState title="아직 주고받은 말이 없다" description="지시문과 LLM을 고르고 아래 칸에 질문을 쓴다. 답은 흘러나오는 대로 보인다." />
-            <ul className="talk-hints" aria-label="추천">
-              {HINTS.map((h) => (
-                <li key={h.title}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuestion(h.text);
-                      questionRef.current?.focus();
-                    }}
-                  >
-                    <strong>{h.title}</strong>
-                    <span>{h.desc}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            {!!providers?.length && (
+              <ul className="talk-hints" aria-label="추천">
+                {HINTS.map((h) => (
+                  <li key={h.title}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuestion(h.text);
+                        questionRef.current?.focus();
+                      }}
+                    >
+                      <strong>{h.title}</strong>
+                      <span>{h.desc}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </>
         ) : (
           !conversation && !pageError && <Loading />
