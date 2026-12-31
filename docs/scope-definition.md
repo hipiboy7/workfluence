@@ -4,7 +4,7 @@
 - 구현 방법: [`docs/설계서_Architecture.md`](설계서_Architecture.md)
 - 요청 기록: [`docs/prompts/`](prompts) 아래 사용자 요청 원문 (`CLAUDE.md` 11절)
 - 작성일: 2026-09-16 / 작성 LLM: Claude Opus 5
-- 상태: **Phase 22까지 완료** (2026-12-31 `main` 병합). Phase 22(본문의 그림·안내 상자·목차·할 일, F-027)는 `impl-phase22`에서 만들었다. Phase 21(채팅, F-016과 보완 F-017~F-024)은 `impl-phase21`에서 2026-10-16에 끝냈다. Phase 24(화면의 색·글·모양과 어둡게 보기, F-031)는 `impl-phase24`에서, Phase 25(도킹, F-032)는 그 위의 `impl-phase25`에서 2026-12-31에 끝냈고 둘 다 병합 전이다
+- 상태: **Phase 22까지, 그리고 Phase 24·25 완료** (2026-12-31 `main` 병합). Phase 22(본문의 그림·안내 상자·목차·할 일, F-027)는 `impl-phase22`에서 만들었다. Phase 21(채팅, F-016과 보완 F-017~F-024)은 `impl-phase21`에서 2026-10-16에 끝냈다. Phase 24(화면의 색·글·모양과 어둡게 보기, F-031)는 `impl-phase24`에서, Phase 25(도킹, F-032)는 그 위의 `impl-phase25`에서 2026-12-31에 끝내 같은 날 병합했다. Phase 23(페이지 제한, F-028)은 `impl-phase23`에서 진행 중이다
 
 > 이 문서는 **무엇을 왜 만드는가**를 정한다. 어떻게 만드는가는 `설계서_Architecture.md`, 어떤 규칙으로 만드는가는 `CLAUDE.md`다.
 > 판단이 바뀌면 지우지 않고 머리에 개정 사유를 남긴다 (`CLAUDE.md` 10절).
