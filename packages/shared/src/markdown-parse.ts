@@ -50,6 +50,12 @@ const ANGLE_HTML =
   /^<(?:[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w:.-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>|\/[A-Za-z][A-Za-z0-9-]*\s*>|!--|\?|![A-Za-z[])/;
 const isAngleConstruct = (rest: string): boolean => ANGLE_LINK.test(rest) || ANGLE_HTML.test(rest);
 
+/** `from`부터 `max`자 안에서만 찾는다 — 상한 밖까지 훑고 버리면 닫지 않은 표지마다 글 끝까지 다시 훑는다 */
+const indexWithin = (s: string, ch: string, from: number, max: number): number => {
+  const at = s.slice(from, from + max).indexOf(ch);
+  return at < 0 ? -1 : from + at;
+};
+
 const charge = (ctx: Ctx, n: number): void => {
   ctx.work += n;
   if (ctx.work > MARKDOWN_LIMITS.maxWork) throw new ParseError('마크다운이 너무 복잡하다 — 문단·표를 나누어 보낸다');
@@ -122,9 +128,10 @@ function parseInline(src: string, ctx: Ctx, loc: Loc): DocNode[] {
     while (s[k] === ' ') k++;
     let dest: string;
     if (s[k] === '<') {
-      const e = s.indexOf('>', k + 1);
-      if (e < 0 || e - k > 8000 || s.slice(k + 1, e).includes('\n')) return null;
+      const e = indexWithin(s, '>', k + 1, 8000);
+      if (e < 0) return null;
       dest = s.slice(k + 1, e);
+      if (dest.includes('\n')) return null;
       k = e + 1;
     } else {
       const start = k;
@@ -150,8 +157,8 @@ function parseInline(src: string, ctx: Ctx, loc: Loc): DocNode[] {
     const q = s[k];
     if (q === '"' || q === "'" || q === '(') {
       const closer = q === '(' ? ')' : q;
-      const e = s.indexOf(closer, k + 1);
-      if (e < 0 || e - k > 2000) return null;
+      const e = indexWithin(s, closer, k + 1, 2000);
+      if (e < 0) return null;
       k = e + 1;
       while (s[k] === ' ') k++;
     }
