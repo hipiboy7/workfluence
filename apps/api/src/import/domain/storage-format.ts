@@ -19,6 +19,13 @@ const MACROS = new Set(['ac:structured-macro', 'ac:macro']);
 const MACRO_BODIES = new Set(['ac:rich-text-body', 'ac:plain-text-body']);
 
 /**
+ * 본문은 바깥 CDATA 안에 들어 있어, 내보내기가 본문 속 CDATA의 끝(`]]>`)을 `]] >`로 적는다. 되돌리지 않으면 코드 매크로 하나가 **그 뒤의 본문을 모두 삼킨다**.
+ * 코드에 정말로 `a[b[0]] > 1`이 있을 수 있으므로, 끝이 올 자리(글만 받는 요소가 닫히기 바로 앞, 나뉜 CDATA가 이어지기 바로 앞)에서만 되돌린다
+ */
+const SPLIT_CDATA = /\]\] >(?=\s*<\/ac:plain-text(?:-link)?-body\s*>|<!\[CDATA\[)/g;
+export const restoreCdata = (body: string): string => body.replace(SPLIT_CDATA, ']]>');
+
+/**
  * 본문(저장 형식) 하나를 **세기만** 한다. 글자는 돌려주지 않고, 매크로는 인자의 이름까지만 본다 — 값에는 접속 문자열·내부 주소가 들어 있을 수 있다.
  * 던지지 않는다: 깨진 본문 하나 때문에 전체를 세지 못하면 안 된다
  */
@@ -31,9 +38,6 @@ export function scanBody(body: string): BodyScan {
   p.on('error', (e) => {
     if (ENTITY.test(e.message)) scan.flags.add('htmlEntity');
     else if (!CONTROL.test(e.message)) throw NOTHING; // 본문 안의 DOCTYPE도 여기로 온다
-  });
-  p.on('cdata', (s) => {
-    if (s.includes(']] >')) scan.flags.add('splitCdata');
   });
   p.on('opentag', (t) => {
     const name = t.name;
@@ -63,8 +67,10 @@ export function scanBody(body: string): BodyScan {
     depth--;
     open.pop();
   });
+  const restored = restoreCdata(body);
+  if (restored.length !== body.length) scan.flags.add('splitCdata');
   try {
-    p.write('<body>').write(body).write('</body>').close();
+    p.write('<body>').write(restored).write('</body>').close();
   } catch (e) {
     if (e !== NOTHING) throw e;
     scan.error = true;

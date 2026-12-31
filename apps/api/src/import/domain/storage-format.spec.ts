@@ -5,7 +5,7 @@ describe('scanBody (P26 B.2 · B.3 — 세기만 한다)', () => {
   it('요소와 매크로의 이름·인자 이름·본문 유무를 센다', () => {
     const s = scanBody(
       '<p>가&nbsp;나</p><p>둘</p><ac:structured-macro ac:name="info"><ac:parameter ac:name="title">비밀</ac:parameter><ac:rich-text-body><p>안</p>' +
-        '<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">sql</ac:parameter><ac:plain-text-body><![CDATA[a]] >b]]></ac:plain-text-body></ac:structured-macro>' +
+        '<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">sql</ac:parameter><ac:plain-text-body><![CDATA[a]] ></ac:plain-text-body></ac:structured-macro>' +
         '</ac:rich-text-body></ac:structured-macro><ac:structured-macro ac:name="toc" />',
     );
     expect(s.error).toBe(false);
@@ -15,6 +15,18 @@ describe('scanBody (P26 B.2 · B.3 — 세기만 한다)', () => {
     expect(s.macros.get('toc')).toEqual({ count: 1, withBody: 0, params: new Set() });
     expect(s.flags).toEqual(new Set(['htmlEntity', 'splitCdata']));
     expect(JSON.stringify([...s.elements, ...s.macros])).not.toContain('비밀');
+  });
+
+  it.each([
+    ['코드의 끝', '<ac:structured-macro ac:name="code"><ac:plain-text-body><![CDATA[select 1]] ></ac:plain-text-body></ac:structured-macro><h1>뒤</h1>'],
+    ['링크 글의 끝', '<ac:link><ri:page /><ac:plain-text-link-body><![CDATA[글]] ></ac:plain-text-link-body></ac:link><h1>뒤</h1>'],
+    ['코드 안에 있던 ]]>', '<ac:plain-text-body><![CDATA[a]]]] ><![CDATA[>b]] ></ac:plain-text-body><h1>뒤</h1>'],
+    ['코드가 정말로 ]] > 인 것', '<ac:plain-text-body><![CDATA[if (a[b[0]] > 1)]] ></ac:plain-text-body><h1>뒤</h1>'],
+  ])('바깥 CDATA 때문에 나뉜 끝을 되돌려 뒤의 본문을 놓치지 않는다 — %s', (_n, body) => {
+    const s = scanBody(body);
+    expect(s.error).toBe(false);
+    expect(s.elements.get('h1')).toBe(1);
+    expect(s.flags.has('splitCdata')).toBe(true);
   });
 
   it.each([
