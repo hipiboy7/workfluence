@@ -58,6 +58,11 @@ export class AttachmentsController {
   @Get('attachments/:id/image')
   async image(@Param('id', UuidPipe) id: string, @CurrentUser() me: SessionUser, @Res() res: Response): Promise<void> {
     const { row, size, data } = await this.svc.image(id, me);
+    // 여는 사이 받는 쪽이 이미 끊었다 — `pipeline`은 이때 파일을 닫지 않고 다른 오류를 던진다 (좁은 재점검)
+    if (res.destroyed) {
+      data.destroy();
+      return;
+    }
     res.setHeader('Content-Type', row.mime);
     res.setHeader('Content-Length', String(size));
     res.setHeader('Content-Disposition', 'inline');

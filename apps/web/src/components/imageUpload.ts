@@ -48,13 +48,21 @@ export const canUploadImages = (e: Editor): boolean => key.get(e.state) !== unde
 
 export const ONLY_IMAGES = '그림 파일만 본문에 넣을 수 있다. 다른 파일은 보기 화면의 "파일 첨부"로 올린다';
 
+/** 문서를 통째로 갈아 끼운 변경인가 */
+function replacesAll(tr: Transaction): boolean {
+  let all = false;
+  tr.mapping.maps.forEach((map, i) => map.forEach((from, to) => void (all ||= from === 0 && to === tr.docs[i].content.size)));
+  return all;
+}
+
 /**
- * 변경 뒤의 자리. 둘레가 지워졌으면 **실제로 달라진 범위**로 옮긴다 — 실시간 편집은 동료가 한 글자만 쳐도 문서 전체를 갈아 끼워(y-tiptap) 변경의
- * 자리표만 보면 늘 "지워졌다"가 된다. 달라진 곳의 앞이면 그대로, 뒤면 늘어난 만큼 밀고, 가운데면 그 시작이다
+ * 변경 뒤의 자리. 문서를 **통째로 갈아 끼운** 변경이면 실제로 달라진 범위로 옮긴다 — 실시간 편집은 동료가 한 글자만 쳐도 그렇게 해서(y-tiptap) 변경의
+ * 자리표만 보면 늘 "지워졌다"가 된다. 달라진 곳의 앞이면 그대로, 뒤면 늘어난 만큼 밀고, 가운데면 그 시작이다. 그 밖의 변경은 자리표가 정확하다 —
+ * 앞뒤 문서를 견주면 되풀이된 글자(`aa`)에서 어느 것이 지워졌는지 가리지 못한다
  */
 function follow(tr: Transaction, pos: number): number {
   const at = tr.mapping.mapResult(pos, -1);
-  if (!at.deleted) return at.pos;
+  if (!at.deleted || !replacesAll(tr)) return at.pos;
   const start = tr.before.content.findDiffStart(tr.doc.content);
   const end = tr.before.content.findDiffEnd(tr.doc.content);
   if (start === null || !end || pos <= start) return pos;

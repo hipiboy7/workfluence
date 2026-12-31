@@ -282,6 +282,16 @@ describe('본문의 그림 (P22 FR-2510 · FR-2550)', () => {
     setTimeout(() => res.destroy(), 20);
     await expect(sending).resolves.toBeUndefined();
   });
+
+  it('**보내기 전에 이미 끊겼으면** 오류로 남기지 않고 연 파일을 닫는다', async () => {
+    const { me, pid } = await setup();
+    const a = await svc.upload(pid, png(), me);
+    const got = await svc.image(a.id, me);
+    const res = Object.assign(new PassThrough(), { setHeader: () => undefined });
+    res.destroy();
+    await expect(new AttachmentsController({ image: async () => got } as never, {} as never).image(a.id, me as never, res as never)).resolves.toBeUndefined();
+    expect(got.data.destroyed).toBe(true);
+  });
 });
 
 describe('다운로드 헤더 (FR-417)', () => {

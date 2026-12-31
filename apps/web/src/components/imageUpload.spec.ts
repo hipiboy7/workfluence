@@ -149,6 +149,20 @@ describe('넣을 자리', () => {
     }
   });
 
+  it('**되풀이된 글자 가운데서 지워도** 다음 그림이 앞 그림 위로 가지 않는다', async () => {
+    const { up, next } = held();
+    const e = open([p('aa'), p('뒤')], up);
+    at(e, 2);
+    const job = insertImages(e, [png('가.png')], up);
+    e.view.dispatch(e.state.tr.delete(1, 2)); // 백스페이스 — 앞뒤 문서만 견주면 뒤의 a가 지워진 것으로 보인다
+    await next();
+    await job;
+    const more = insertImages(e, [png('나.png')], up);
+    await next();
+    await more;
+    expect(shape(e)).toEqual(['a', [src(1), '가'], [src(2), '나'], '뒤']);
+  });
+
   it('빈 줄에서 잇달아 붙여도 다음 글 아래로 내려가지 않는다', async () => {
     const up = uploader();
     const e = open([p('앞'), p(), p('뒤')], up);
