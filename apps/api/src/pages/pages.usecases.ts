@@ -1,7 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { CreatePageDto, FlushCollabDto, MovePageDto, PageSummary, PageView, UpdatePageDto } from '@workfluence/shared';
+import { EXPORT_LIMITS, type CreatePageDto, type FlushCollabDto, type MovePageDto, type PageSummary, type PageView, type UpdatePageDto } from '@workfluence/shared';
+import { AttachmentsService } from '../attachments/attachments.service';
 import { AuditService } from '../audit/audit.service';
 import type { SessionUser } from '../auth/auth.guard';
+import { ConcurrencyGate } from '../auth/domain/concurrency-gate';
 import type { RequestMeta } from '../common/request-meta';
 import { DB, type Db } from '../db/db.module';
 import { MentionMailService } from '../mail/mention-mail.service';
@@ -16,6 +18,8 @@ import { PagesService } from './pages.service';
  */
 @Injectable()
 export class PageUseCases {
+  private readonly exporting = new ConcurrencyGate(EXPORT_LIMITS.concurrent);
+
   constructor(
     private readonly pages: PagesService,
     private readonly audit: AuditService,
@@ -23,6 +27,7 @@ export class PageUseCases {
     private readonly mentionMail: MentionMailService,
     private readonly spaces: SpacesService,
     @Inject(DB) private readonly db: Db,
+    private readonly attachments: AttachmentsService,
   ) {}
 
   async create(dto: CreatePageDto, me: SessionUser, meta: RequestMeta): Promise<PageView> {
@@ -133,8 +138,10 @@ export class PageUseCases {
    * 남기는 것과 같은 판단이다 (6절). 응답 머리는 컨트롤러가 붙인다
    */
   async exportHtml(id: string, versionNo: number | undefined, me: SessionUser, meta: RequestMeta): Promise<{ filename: string; html: string; versionNo: number }> {
-    const out = await this.pages.exportHtml(id, me, versionNo);
-    await this.audit.record({ action: 'page.export', actorId: me.id, targetType: 'page', targetId: id, detail: { versionNo: out.versionNo }, ip: meta.ip });
+    // 본문의 그림은 파일 안에 담는다 — **내보내는 사람이 볼 수 있는 것만** (P22 FR-2550)
+    // 파일 하나가 그림 합계의 몇 배를 메모리에 쓴다 — 여럿이 함께 눌러도 몇 개씩만 만든다 (병합 전 보안 검토)
+    const out = await this.exporting.run(() => this.pages.exportHtml(id, me, versionNo, (srcs) => this.attachments.embed(srcs, me, EXPORT_LIMITS.maxImageBytes)));
+    await this.audit.record({ action: 'page.export', actorId: me.id, targetType: 'page', targetId: id, detail: { versionNo: out.versionNo, images: out.images }, ip: meta.ip });
     return out;
   }
 }

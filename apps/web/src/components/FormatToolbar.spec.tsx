@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { Editor, type Content } from '@tiptap/core';
-import { TextSelection } from '@tiptap/pm/state';
+import { NodeSelection, TextSelection } from '@tiptap/pm/state';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { EMPTY_DOC, Editor as EditorView } from './Editor';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -35,7 +35,7 @@ describe('FormatToolbar', () => {
   it('**전체 줄** — 문단 형식 고르기와 단추들, 이름은 한국어, 단축키는 title', () => {
     render(<FormatToolbar editor={open()} variant="full" />);
     expect(within(bar()).getByRole('combobox', { name: '문단 형식' })).toBeTruthy();
-    expect(names()).toEqual(['굵게', '기울임', '밑줄', '취소선', '코드', '글머리 목록', '번호 목록', '인용', '코드 블록', '구분선', '링크', '표 넣기', '되돌리기', '다시']);
+    expect(names()).toEqual(['굵게', '기울임', '밑줄', '취소선', '코드', '글머리 목록', '번호 목록', '할 일 목록', '인용', '안내 상자', '코드 블록', '구분선', '링크', '그림 넣기', '표 넣기', '목차 넣기', '되돌리기', '다시']);
     const bold = within(bar()).getByRole('button', { name: '굵게' });
     expect(bold.getAttribute('title')).toBe('굵게 (Ctrl+B)');
     expect(bold.getAttribute('aria-keyshortcuts')).toBe('Control+B');
@@ -202,6 +202,57 @@ describe('FormatToolbar', () => {
     act(() => fireEvent.click(within(dialog).getByRole('button', { name: '그만두기' })));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(e.isActive('link')).toBe(false);
+  });
+});
+
+describe('그림·안내 상자의 무리와 올리는 중 (P22 FR-2511·2513·2520)', () => {
+  const SRC = '/api/attachments/11111111-1111-4111-8111-111111111111';
+  const image = { type: 'image', attrs: { src: SRC, alt: '옛 설명' } };
+  const para = { type: 'paragraph', content: [{ type: 'text', text: '글' }] };
+
+  it('안내 상자 안이면 종류 넷과 상자 풀기가 보이고, 지금 종류가 눌려 있다', () => {
+    const e = open({ type: 'doc', content: [{ type: 'callout', attrs: { kind: 'tip' }, content: [para] }, para] });
+    render(<FormatToolbar editor={e} variant="full" />);
+    select(e, 2, 2);
+    const group = within(bar()).getByRole('group', { name: '안내 상자' });
+    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['정보', '도움말', '주의', '경고', '상자 풀기']);
+    expect(within(group).getByRole('button', { name: '도움말' }).getAttribute('aria-pressed')).toBe('true');
+    act(() => fireEvent.click(within(group).getByRole('button', { name: '상자 풀기' })));
+    expect(within(bar()).queryByRole('group', { name: '안내 상자' })).toBeNull();
+  });
+
+  it('그림을 고르면 설명을 대화로 고친다', () => {
+    const e = open({ type: 'doc', content: [image, para] });
+    render(<FormatToolbar editor={e} variant="full" />);
+    act(() => e.view.dispatch(e.state.tr.setSelection(NodeSelection.create(e.state.doc, 0))));
+    act(() => fireEvent.click(within(within(bar()).getByRole('group', { name: '그림' })).getByRole('button', { name: '그림 설명' })));
+    const box = within(screen.getByRole('dialog', { name: '그림 설명' })).getByLabelText('설명') as HTMLInputElement;
+    expect(box.value).toBe('옛 설명');
+    fireEvent.change(box, { target: { value: '새 설명' } });
+    act(() => fireEvent.click(screen.getByRole('button', { name: '설명 저장' })));
+    expect(e.getJSON().content![0].attrs!.alt).toBe('새 설명');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('**올리는 중과 실패한 까닭이 줄에 보이고, 까닭은 닫을 수 있다**', async () => {
+    let fail!: (e: Error) => void;
+    const el = document.createElement('div');
+    const e = new Editor({ element: el, extensions: editorExtensions({ upload: () => new Promise((_, r) => (fail = r)) }), content: { type: 'doc', content: [para] } });
+    editors.push(e);
+    render(<FormatToolbar editor={e} variant="full" />);
+    const input = screen.getByLabelText('본문에 넣을 그림 파일');
+    fireEvent.change(input, { target: { files: [new File(['x'], '가.png', { type: 'image/png' })] } });
+    await waitFor(() => expect(within(bar()).getByRole('status').textContent).toBe('그림을 올리는 중…'));
+    await act(async () => fail(new Error('첨부는 20MB까지다')));
+    await waitFor(() => expect(within(bar()).getByRole('alert').textContent).toContain('가.png: 첨부는 20MB까지다'));
+    expect(within(bar()).getByRole('status').textContent).toBe('');
+    act(() => fireEvent.click(within(bar()).getByRole('button', { name: '그림 오류 닫기' })));
+    expect(within(bar()).queryByRole('alert')).toBeNull();
+  });
+
+  it('올리는 함수가 없으면 그림 넣기를 누를 수 없다', () => {
+    render(<FormatToolbar editor={open()} variant="full" />);
+    expect((within(bar()).getByRole('button', { name: '그림 넣기' }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
 

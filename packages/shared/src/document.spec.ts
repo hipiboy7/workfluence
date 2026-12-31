@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DOCUMENT_SCHEMA_VERSION } from './constants';
+import { CALLOUT_KINDS, DOCUMENT_SCHEMA_VERSION, IMAGE_LIMITS } from './constants';
 import {
   ALLOWED_CHILDREN,
   ALLOWED_MARKS,
@@ -8,11 +8,20 @@ import {
   MARKS_IN,
   NON_EMPTY_NODES,
   MAX_DOCUMENT_NODES,
+  attachmentIdOf,
+  calloutKindOf,
   documentSchemaVersion,
   emptyDocument,
+  headingsOf,
+  imageSources,
+  isBlankDocument,
+  isImageSrc,
+  missingRequiredAttr,
   extractText,
   markProblems,
   nodeAttrProblems,
+  schemaVersionNeeded,
+  stampSchemaVersion,
   validateDocument,
   type DocNode,
 } from './document';
@@ -175,10 +184,6 @@ describe('프로토타입에 있는 이름 (P6 코드 리뷰 2)', () => {
     expect(r.ok).toBe(false);
   });
 
-  it('`taskList`는 더 이상 허용 노드가 아니다 (P7 FR-803)', () => {
-    const r = validateDocument({ type: 'doc', attrs: { schemaVersion: DOCUMENT_SCHEMA_VERSION }, content: [{ type: 'taskList' }] });
-    expect(r.ok).toBe(false);
-  });
 });
 
 /**
@@ -451,3 +456,130 @@ describe('순서와 개수 (P12 FR-1310·1312, 보류 25)', () => {
   });
 });
 
+
+describe('그림·안내 상자·목차·할 일 (P22 FR-2500~2503)', () => {
+  const ID = '0b9f6a52-3c1d-4e8a-9f00-0123456789ab';
+  const SRC = `/api/attachments/${ID}`;
+  const docOf = (...content: DocNode[]): DocNode => ({ type: 'doc', attrs: { schemaVersion: DOCUMENT_SCHEMA_VERSION }, content });
+  const para = (text?: string): DocNode => ({ type: 'paragraph', ...(text ? { content: [{ type: 'text', text }] } : {}) });
+  const image = (attrs: Record<string, unknown>): DocNode => ({ type: 'image', attrs });
+  const task = (checked: unknown, ...content: DocNode[]): DocNode => ({ type: 'taskItem', attrs: { checked }, content });
+  const errorsOf = (d: DocNode): string => {
+    const r = validateDocument(d);
+    return r.ok ? '' : r.errors.join(' / ');
+  };
+
+  it('넷 다 받는다 — 표 칸·목록 항목·인용·안내 상자 안에서도', () => {
+    const blocks = (): DocNode[] => [
+      para('글'),
+      image({ src: SRC, alt: '설명' }),
+      { type: 'callout', attrs: { kind: 'warning' }, content: [para('주의')] },
+      { type: 'toc' },
+      { type: 'taskList', content: [task(true, para('한 일')), task(false, para('할 일'), { type: 'taskList', content: [task(false, para('안쪽'))] })] },
+    ];
+    const d = docOf(
+      ...blocks(),
+      { type: 'blockquote', content: blocks() },
+      { type: 'callout', content: blocks() },
+      { type: 'bulletList', content: [{ type: 'listItem', content: blocks() }] },
+      { type: 'table', content: [{ type: 'tableRow', content: [{ type: 'tableCell', content: blocks() }] }] },
+    );
+    expect(validateDocument(d)).toEqual({ ok: true });
+  });
+
+  it.each([
+    'https://evil.example/a.png',
+    '//evil.example/a.png',
+    'data:image/png;base64,AAAA',
+    `/api/attachments/${ID}/image`,
+    `/api/attachments/${ID}?x=1`,
+    `/api/attachments/${ID.toUpperCase()}`,
+    `/api/attachments/../pages/${ID}`,
+    ` ${SRC}`,
+    `${SRC}\n`,
+    '',
+    7,
+  ])('**그림의 출처는 내부 첨부 주소뿐이다** — %j는 받지 않는다', (src) => {
+    expect(errorsOf(docOf(image({ src })))).toContain('image.src');
+    expect(nodeAttrProblems('image', { src }, { partial: true }).join()).toContain('image.src');
+    expect(isImageSrc(src)).toBe(false);
+  });
+
+  it('출처가 없으면 정본이 받지 않는다 — 관문(하나씩 보는 판정)은 없는 것을 짚지 않는다', () => {
+    expect(errorsOf(docOf(image({ alt: '설명' })))).toContain('image.src');
+    expect(nodeAttrProblems('image', { alt: '설명' }, { partial: true })).toEqual([]);
+    expect(missingRequiredAttr('image', { alt: 'x' })).toBe('src');
+    expect(missingRequiredAttr('image', { src: null })).toBe('src');
+    expect(missingRequiredAttr('image', undefined)).toBe('src');
+    expect(missingRequiredAttr('image', { src: SRC })).toBeNull();
+    expect(missingRequiredAttr('paragraph', undefined)).toBeNull();
+  });
+
+  it('까닭에 주소를 되읊지 않는다 — 이 글이 로그·감사로그로 간다', () => {
+    expect(errorsOf(docOf(image({ src: 'https://evil.example/secret' })))).not.toContain('evil');
+  });
+
+  it('설명은 글자이고 상한까지다', () => {
+    expect(errorsOf(docOf(image({ src: SRC, alt: 'a'.repeat(IMAGE_LIMITS.maxAltChars) })))).toBe('');
+    expect(errorsOf(docOf(image({ src: SRC, alt: 'a'.repeat(IMAGE_LIMITS.maxAltChars + 1) })))).toContain('image.alt');
+    expect(errorsOf(docOf(image({ src: SRC, alt: 3 })))).toContain('image.alt');
+    expect(errorsOf(docOf(image({ src: SRC, alt: null })))).toBe('');
+  });
+
+  it('안내 상자의 종류는 넷이다 — 없으면 정보로 읽는다', () => {
+    for (const kind of CALLOUT_KINDS) expect(errorsOf(docOf({ type: 'callout', attrs: { kind }, content: [para('글')] }))).toBe('');
+    expect(errorsOf(docOf({ type: 'callout', attrs: { kind: 'info" onclick="x' }, content: [para('글')] }))).toContain('callout.kind');
+    expect(errorsOf(docOf({ type: 'callout', attrs: { kind: 'constructor' }, content: [para('글')] }))).toContain('callout.kind');
+    expect(calloutKindOf({ type: 'callout' })).toBe('info');
+    expect(calloutKindOf({ type: 'callout', attrs: { kind: 'danger' } })).toBe('danger');
+    expect(calloutKindOf({ type: 'callout', attrs: { kind: 'x' } })).toBe('info');
+  });
+
+  it('체크는 참·거짓만', () => {
+    expect(errorsOf(docOf({ type: 'taskList', content: [task('true', para('x'))] }))).toContain('taskItem.checked');
+    expect(errorsOf(docOf({ type: 'taskList', content: [{ type: 'taskItem', content: [para('x')] }] }))).toBe('');
+  });
+
+  it('순서와 개수 — 빈 상자·빈 할 일 목록·문단으로 시작하지 않는 할 일은 받지 않는다', () => {
+    expect(errorsOf(docOf({ type: 'callout', attrs: { kind: 'info' } }))).toContain('비어 있을 수 없다');
+    expect(errorsOf(docOf({ type: 'taskList' }))).toContain('비어 있을 수 없다');
+    expect(errorsOf(docOf({ type: 'taskList', content: [task(false, { type: 'toc' })] }))).toContain('첫 자식은 paragraph');
+    expect(errorsOf(docOf({ type: 'taskList', content: [{ type: 'listItem', content: [para('x')] }] }))).toContain('안에 올 수 없는');
+    expect(errorsOf(docOf({ type: 'paragraph', content: [image({ src: SRC })] }))).toContain('안에 올 수 없는');
+    expect(errorsOf(docOf({ type: 'image', attrs: { src: SRC }, content: [para('x')] }))).toContain('안에 올 수 없는');
+  });
+
+  it('**빈 문서의 판정** — 그림만 있어도 빈 문서가 아니다. 빈칸·빈 목차뿐이면 빈 문서다', () => {
+    expect(isBlankDocument(emptyDocument())).toBe(true);
+    expect(isBlankDocument(docOf(para('  '), { type: 'toc' }))).toBe(true);
+    expect(isBlankDocument(docOf(para('글')))).toBe(false);
+    expect(isBlankDocument(docOf(image({ src: SRC })))).toBe(false);
+    expect(isBlankDocument(docOf({ type: 'callout', content: [image({ src: SRC })] }))).toBe(false);
+  });
+
+  it('`headingsOf` — 비어 있지 않은 1~3단계 제목을 차례로, 안쪽 자리의 것도', () => {
+    const h = (level: number, text?: string): DocNode => ({ type: 'heading', attrs: { level }, ...(text ? { content: [{ type: 'text', text }] } : {}) });
+    expect(headingsOf(docOf(h(1, ' 하나 '), h(2), h(4, '넷'), { type: 'callout', content: [h(3, '셋')] }, { type: 'heading', content: [{ type: 'text', text: '없음' }] }))).toEqual([
+      { index: 0, level: 1, text: '하나' },
+      { index: 1, level: 3, text: '셋' },
+      { index: 2, level: 1, text: '없음' },
+    ]);
+  });
+
+  it('`schemaVersionNeeded` — 적힌 판이 아니라 쓰인 노드로 본다. 새 노드가 없으면 옛 화면도 고칠 수 있다', () => {
+    expect(schemaVersionNeeded(stampSchemaVersion(doc(para(text('글')))))).toBe(1);
+    expect(schemaVersionNeeded(doc({ type: 'blockquote', content: [{ type: 'toc' }] }))).toBe(3);
+  });
+
+  it('`imageSources` — 문서의 그림 주소와 나오는 횟수, 어긋난 것은 빼고', () => {
+    const other = `/api/attachments/${ID.replace('0b', '1c')}`;
+    expect([...imageSources(docOf(image({ src: SRC }), { type: 'blockquote', content: [image({ src: other }), image({ src: SRC }), image({ src: 'https://evil.example' }), image({})] }))]).toEqual([[SRC, 2], [other, 1]]);
+    expect(attachmentIdOf(SRC)).toBe(ID);
+    expect(attachmentIdOf('https://evil.example')).toBeNull();
+  });
+
+  it('검색용 평문 — 상자·할 일의 글은 줄로 나뉘고, 그림 설명은 넣지 않는다', () => {
+    const text = extractText(docOf({ type: 'callout', content: [para('주의')] }, image({ src: SRC, alt: '@hong' }), { type: 'toc' }, { type: 'taskList', content: [task(true, para('하나')), task(false, para('둘'))] }));
+    expect(text).toBe('주의\n\n하나\n\n둘');
+  });
+});

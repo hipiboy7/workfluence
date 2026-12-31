@@ -404,9 +404,9 @@ describe('받지 않는 것 — 400의 까닭을 말한다', () => {
     expect(body('\\<b>')).toEqual([p(t('<b>'))]);
   });
 
-  it('그림 — 문서에 그림 노드가 없다', () => {
-    expect(fail('![대체](https://a.example/x.png)').join(' ')).toMatch(/그림/);
-    expect(fail('![대체](/api/attachments/abc)').join(' ')).toMatch(/그림/);
+  it('그림 — 이 위키의 첨부 주소가 아니면 받지 않는다 (P22 FR-2551)', () => {
+    expect(fail('![대체](https://a.example/x.png)').join(' ')).toMatch(/1행: 그림 주소/);
+    expect(fail('글\n\n![대체](/api/attachments/abc)').join(' ')).toMatch(/3행: 그림 주소/);
   });
 
   it('이스케이프한 `!`는 그림이 아니다', () => {
@@ -430,6 +430,74 @@ describe('받지 않는 것 — 400의 까닭을 말한다', () => {
 
   it('오류는 줄 번호를 말한다', () => {
     expect(fail('가\n나\n<b>').join(' ')).toMatch(/3/);
+  });
+});
+
+describe('그림·안내 상자·목차·할 일 (P22 FR-2551)', () => {
+  const SRC = '/api/attachments/0b9f6a52-3c1d-4e8a-9f00-0123456789ab';
+  const img = (alt?: string): DocNode => ({ type: 'image', attrs: { src: SRC, ...(alt ? { alt } : {}) } });
+  const task = (checked: boolean, ...content: DocNode[]): DocNode => ({ type: 'taskItem', attrs: { checked }, content });
+  const li = (...c: DocNode[]): DocNode => ({ type: 'listItem', content: c });
+
+  it('그림 한 줄은 그림 블록이다 — 설명의 이스케이프를 푼다, 제목(title)은 버린다', () => {
+    expect(body(`![화면 \\[1\\]](${SRC})`)).toEqual([img('화면 [1]')]);
+    expect(body(`![](${SRC} "제목")`)).toEqual([img()]);
+  });
+
+  it('글 사이의 그림은 제 줄로 나뉜다 — 앞뒤 빈칸·줄바꿈은 남기지 않는다', () => {
+    expect(body(`앞 ![a](${SRC}) 뒤`)).toEqual([p(t('앞')), img('a'), p(t('뒤'))]);
+    expect(body(`앞\\\n![a](${SRC})\n![b](${SRC})`)).toEqual([p(t('앞')), img('a'), img('b')]);
+    expect(body(`**![a](${SRC})**`)).toEqual([img('a')]);
+  });
+
+  it('표 칸·목록·인용 안의 그림', () => {
+    const table = body(`| a |\n|---|\n| 글 ![a](${SRC}) |\n| ![b](${SRC}) |`)[0];
+    expect(table.content?.[1].content?.[0].content).toEqual([p(t('글')), img('a')]);
+    expect(table.content?.[2].content?.[0].content).toEqual([img('b')]);
+    expect(body(`- ![a](${SRC})`)).toEqual([{ type: 'bulletList', content: [li(p(), img('a'))] }]);
+    expect(body(`> ![a](${SRC})`)).toEqual([{ type: 'blockquote', content: [img('a')] }]);
+  });
+
+  it('제목·링크 안의 그림과 너무 긴 설명은 까닭을 말하고 받지 않는다', () => {
+    expect(fail(`# ![a](${SRC})`).join()).toMatch(/1행: 제목 안에는 그림/);
+    expect(fail(`[![a](${SRC})](/x)`).join()).toMatch(/1행: 링크 안에는 그림/);
+    expect(fail(`![${'가'.repeat(301)}](${SRC})`).join()).toMatch(/1행: 그림 설명/);
+  });
+
+  it('안내 상자 — 표지 다섯. IMPORTANT는 정보로, 모르는 표지는 그냥 인용이다', () => {
+    const callout = (kind: string, ...content: DocNode[]): DocNode => ({ type: 'callout', attrs: { kind }, content });
+    expect(body('> [!NOTE]\n> 가\n>\n> 나')).toEqual([callout('info', p(t('가')), p(t('나')))]);
+    expect(body('> [!tip]\n> 가')).toEqual([callout('tip', p(t('가')))]);
+    expect(body('> [!IMPORTANT]\n> 가')).toEqual([callout('info', p(t('가')))]);
+    expect(body('> [!WARNING]\n> 가')).toEqual([callout('warning', p(t('가')))]);
+    expect(body('> [!CAUTION]')).toEqual([callout('danger', p())]);
+    expect(body('> [!CONSTRUCTOR]\n> 가')).toEqual([{ type: 'blockquote', content: [p(t('[!CONSTRUCTOR] 가'))] }]);
+    expect(body('> [!NOTE] 같은 줄')).toEqual([{ type: 'blockquote', content: [p(t('[!NOTE] 같은 줄'))] }]);
+  });
+
+  it('목차 — 제 줄의 `[TOC]`만', () => {
+    expect(body('[TOC]\n\n가')).toEqual([{ type: 'toc' }, p(t('가'))]);
+    expect(body('[toc]')).toEqual([{ type: 'toc' }]);
+    expect(body('\\[TOC\\]')).toEqual([p(t('[TOC]'))]);
+    expect(body('글 [TOC]')).toEqual([p(t('글 [TOC]'))]);
+  });
+
+  it('할 일 — 체크·빈 항목·안쪽 목록', () => {
+    expect(body('- [x] 가\n  - [ ] 나\n- [ ]\n* [X] 다')).toEqual([
+      { type: 'taskList', content: [task(true, p(t('가')), { type: 'taskList', content: [task(false, p(t('나')))] }), task(false, p())] },
+      { type: 'taskList', content: [task(true, p(t('다')))] },
+    ]);
+  });
+
+  it('할 일과 보통 항목이 섞이면 이어진 것끼리 나눈다 · 번호 목록·붙은 글자·링크는 할 일이 아니다', () => {
+    expect(body('- 가\n- [ ] 나\n- 다')).toEqual([
+      { type: 'bulletList', content: [li(p(t('가')))] },
+      { type: 'taskList', content: [task(false, p(t('나')))] },
+      { type: 'bulletList', content: [li(p(t('다')))] },
+    ]);
+    expect(body('1. [ ] 가')[0]).toMatchObject({ type: 'orderedList' });
+    expect(body('- [ ]가')[0]).toMatchObject({ type: 'bulletList' });
+    expect(body('- [x](/a) 가')[0]).toMatchObject({ type: 'bulletList' });
   });
 });
 
@@ -545,7 +613,7 @@ describe('성능 — 끝없이 오래 걸리는 입력이 없다', () => {
 describe('보장 — 어떤 입력에도 던지지 않고, 성공하면 정본 검증을 통과한다', () => {
   // 시드가 고정된 의사 난수 — 시험이 흔들리지 않는다
   const rng = (seed: number) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
-  const pieces = ['#', '##', ' ', '\n', '\n\n', '-', '*', '**', '_', '~~', '`', '```', '>', '|', '---', ':--', '[', ']', '(', ')', '!', '<', '>', '\\', '1.', '2)', '가', 'a', 'http://a.example', '  ', '\t', 'javascript:'];
+  const pieces = ['#', '##', ' ', '\n', '\n\n', '-', '*', '**', '_', '~~', '`', '```', '>', '|', '---', ':--', '[', ']', '(', ')', '!', '<', '>', '\\', '1.', '2)', '가', 'a', 'http://a.example', '  ', '\t', 'javascript:', '[ ]', '[x]', '[TOC]', '[!NOTE]', '![가](/api/attachments/0b9f6a52-3c1d-4e8a-9f00-0123456789ab)'];
 
   it('무작위로 이은 조각 5천 개', () => {
     const next = rng(20261007);
@@ -614,6 +682,26 @@ describe('왕복 — 문서 → 마크다운 → 문서 (`renderDocMarkdown`이 
         { type: 'tableRow', content: [cell('tableCell', '1', 'left'), cell('tableCell', 'x|y', 'right')] },
       ],
     });
+    expect(norm(roundtrip(d))).toEqual(norm(d));
+  });
+
+  it('그림·안내 상자·목차·할 일 — 표 칸과 목록 안의 그림까지 (P22 FR-2551)', () => {
+    const img = (alt?: string): DocNode => ({ type: 'image', attrs: { src: '/api/attachments/0b9f6a52-3c1d-4e8a-9f00-0123456789ab', ...(alt ? { alt } : {}) } });
+    const task = (checked: boolean, ...content: DocNode[]): DocNode => ({ type: 'taskItem', attrs: { checked }, content });
+    const d = doc(
+      { type: 'toc' },
+      p(t('앞!')),
+      img('화면 [1] *별* `a` | b'),
+      img(),
+      { type: 'callout', attrs: { kind: 'danger' }, content: [p(t('끈다')), { type: 'taskList', content: [task(true, p(t('가'), { type: 'hardBreak' }, t('나')), img('x')), task(false, p())] }] },
+      { type: 'bulletList', content: [{ type: 'listItem', content: [p(t('항목')), img('y'), { type: 'callout', attrs: { kind: 'tip' }, content: [p(t('안'))] }] }] },
+      { type: 'taskList', content: [task(false, p(t('붙은 목록')), { type: 'bulletList', content: [{ type: 'listItem', content: [p(t('안쪽'))] }] })] },
+      { type: 'table', content: [{ type: 'tableRow', content: [{ type: 'tableHeader', content: [p(t('머리')), img('a|b')] }] }] },
+      p(t('[TOC]')),
+      { type: 'blockquote', content: [p(t('[!NOTE]'))] },
+      { type: 'bulletList', content: [{ type: 'listItem', content: [p(t('[ ] 글자'))] }] },
+    );
+    expect(validateDocument(d)).toEqual({ ok: true });
     expect(norm(roundtrip(d))).toEqual(norm(d));
   });
 

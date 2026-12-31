@@ -44,6 +44,9 @@ let applied = true;
 let collabEnabled = true;
 let flushAnswer: { saved: boolean; reason: string } = { saved: true, reason: '' };
 let flushDelayMs = 0;
+/** 올리기의 답을 보낸다 — 시험이 그 순간을 정한다 */
+let uploaded: () => void = () => undefined;
+const ATTACHMENT = '11111111-1111-4111-8111-111111111111';
 const json = (status: number, body: unknown) =>
   ({ ok: status < 400, status, headers: new Headers(), body: null, text: () => Promise.resolve(JSON.stringify(body)) }) as unknown as Response;
 
@@ -77,6 +80,7 @@ beforeEach(() => {
       titles.push({ title: (JSON.parse(String(init?.body)) as { title: string }).title, keepalive: init?.keepalive === true });
       return Promise.resolve(json(201, { applied }));
     }
+    if (url === '/api/pages/p1/attachments' && init?.method === 'POST') return new Promise((r) => (uploaded = () => r(json(201, { id: ATTACHMENT }))));
     return Promise.reject(new Error(`시험에 없는 요청: ${url}`));
   }) as unknown as typeof fetch;
 });
@@ -236,6 +240,24 @@ describe('PageEditorPage — 편집 화면의 모양 (P17 J.6 · FR-1860)', () =
     expect(box.hasAttribute('aria-label')).toBe(false);
     expect(screen.getByText('편집을 시작한 버전: v3')).toBeTruthy();
     expect(screen.queryByText('쓰는 대로 자동으로 저장된다')).toBeNull();
+  });
+
+  it('**그림을 다 올리기 전에는 저장할 수 없다** — 그 그림이 빠진 채 저장된다. 다 올리면 본문에 들어가고 저장이 열린다 (P22 FR-2511)', async () => {
+    collabEnabled = false;
+    renderPage();
+    const box = await screen.findByRole('textbox', { name: '본문' });
+    const saveButton = screen.getByRole('button', { name: '저장' }) as HTMLButtonElement;
+    fireEvent.change(screen.getByLabelText('본문에 넣을 그림 파일'), { target: { files: [new File(['x'], '구성도.png', { type: 'image/png' })] } });
+    await waitFor(() => expect(saveButton.disabled).toBe(true));
+    // 올리는 중에 떠나면 그 그림이 말없이 사라진다 — 묻는다
+    expect(leaving()).toBe(true);
+    fireEvent.click(screen.getByRole('link', { name: '← 보기로' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '그림을 올리는 중이다' })).getByRole('button', { name: '그만두기' }));
+    expect(screen.queryByText('보기 화면')).toBeNull();
+    await act(async () => uploaded());
+    await waitFor(() => expect(saveButton.disabled).toBe(false));
+    expect(box.querySelector('img')?.getAttribute('src')).toBe(`/api/attachments/${ATTACHMENT}/image`);
+    expect(leaving()).toBe(true);
   });
 
   it('**실시간 편집을 끈 화면은 저장하지 않은 편집이 있으면 창을 닫기 전에 묻는다** — 고치지 않았거나 제목을 되돌렸으면 묻지 않는다. 본문은 한 번 고치면 되돌려도 묻는다 (병합 전 검토 18)', async () => {

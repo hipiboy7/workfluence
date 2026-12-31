@@ -1,11 +1,17 @@
 import type { Editor } from '@tiptap/core';
+import { NodeRange } from '@tiptap/pm/model';
+import { NodeSelection } from '@tiptap/pm/state';
+import { liftTarget } from '@tiptap/pm/transform';
+import { CALLOUT_KINDS, CALLOUT_LABELS, type CalloutKind } from '@workfluence/shared';
 import { linkAllowed } from './extensions';
+import { canUploadImages, insertBlockAtCursor } from './imageUpload';
+import { calloutAt, cleanAlt } from './richNodes';
 
 /**
  * 서식 단추 줄의 **단추 목록과 판정·실행** (P19_설계서_Recovery D.1, FR-2020~2024). React 밖에 둔다 — 편집기(TipTap)를 직접 만들어 시험한다(3절 — 상태 기계는
  * React 밖). 줄(`FormatToolbar.tsx`)은 이것을 그린다.
  *
- * **단추는 편집기 명령을 부를 뿐이다** — 새 노드·속성·마크를 만들지 않는다. 편집기 스키마와 허용 목록이 같다는 것은 대조 시험(`extensions.spec.ts`)이
+ * **단추는 편집기 명령을 부를 뿐이다** — 편집기 스키마에 없는 것을 만들지 않는다. 편집기 스키마와 허용 목록이 같다는 것은 대조 시험(`extensions.spec.ts`)이
  * 증명하고, 명령은 스키마를 어기는 문서를 만들 수 없다(D.3). 표 한계를 넘게 만드는 표 명령은 편집기의 거르기(`BoundedTableValues`)가 하지 않는다.
  * 단축키는 편집기가 이미 가진 것이다 — 링크(Ctrl+K)만 줄이 둔다(대화를 연다).
  */
@@ -30,6 +36,14 @@ export type FormatActionId =
   | 'deleteRow'
   | 'deleteColumn'
   | 'deleteTable'
+  | 'taskList'
+  | 'callout'
+  | `callout-${CalloutKind}`
+  | 'calloutLift'
+  | 'toc'
+  | 'image'
+  | 'imageAlt'
+  | 'imageDelete'
   | 'undo'
   | 'redo';
 
@@ -47,9 +61,52 @@ export type FormatAction = {
   active?: (e: Editor) => boolean;
   /** 지금 누를 수 있는가 — 편집기가 그 명령을 할 수 있는가 */
   can: (e: Editor) => boolean;
-  /** 누른다. 초점은 본문으로 돌아간다(`focus()`). 링크는 줄이 대화를 연다 — 여기서는 하지 않는다 */
+  /** 누른다. 초점은 본문으로 돌아간다(`focus()`). 링크·그림 넣기·그림 설명은 줄이 대화를 연다 — 여기서는 하지 않는다 */
   run: (e: Editor) => void;
 };
+
+/** 안내 상자의 종류를 바꾼다 — 커서를 감싼 가장 안쪽 상자 하나만 */
+function setCalloutKind(e: Editor, kind: CalloutKind): void {
+  const box = calloutAt(e);
+  if (!box) return;
+  e.view.dispatch(e.state.tr.setNodeAttribute(box.pos, 'kind', kind));
+  e.commands.focus();
+}
+
+/**
+ * 상자를 풀어 안의 블록을 그 자리에 남긴다. 편집기의 `lift`를 쓰지 않는다 — 상자 안의 목록에 커서가 있으면 상자가 아니라 목록이 풀린다
+ */
+function liftCallout(e: Editor): void {
+  const box = calloutAt(e);
+  if (!box) return;
+  const { doc, tr } = e.state;
+  const range = new NodeRange(doc.resolve(box.pos + 1), doc.resolve(box.pos + box.node.nodeSize - 1), box.depth);
+  const target = liftTarget(range);
+  if (target !== null) e.view.dispatch(tr.lift(range, target));
+  e.commands.focus();
+}
+
+/** 고른 그림의 자리와 설명 — 그림을 고르지 않았으면 `null` */
+export function selectedImage(e: Editor): { pos: number; alt: string } | null {
+  const { selection } = e.state;
+  if (!(selection instanceof NodeSelection) || selection.node.type.name !== 'image') return null;
+  return { pos: selection.from, alt: (selection.node.attrs.alt as string | null) ?? '' };
+}
+
+/** 고른 그림의 설명을 바꾼다 — 고른 상태는 그대로 남는다 (P22 FR-2513) */
+export function setImageAlt(e: Editor, raw: string): void {
+  const image = selectedImage(e);
+  if (image) e.view.dispatch(e.state.tr.setNodeAttribute(image.pos, 'alt', cleanAlt(raw)));
+}
+
+const calloutKindAction = (kind: CalloutKind): FormatAction => ({
+  id: `callout-${kind}`,
+  label: CALLOUT_LABELS[kind],
+  toggle: true,
+  active: (e) => calloutAt(e)?.node.attrs.kind === kind,
+  can: (e) => calloutAt(e) !== null,
+  run: (e) => setCalloutKind(e, kind),
+});
 
 const TABLE = { rows: 3, cols: 3, withHeaderRow: true } as const;
 
@@ -112,6 +169,43 @@ export const FORMAT_ACTIONS: Readonly<Record<FormatActionId, FormatAction>> = {
     can: (e) => e.can().toggleOrderedList(),
     run: (e) => e.chain().focus().toggleOrderedList().run(),
   },
+  taskList: {
+    id: 'taskList',
+    label: '할 일 목록',
+    shortcut: 'Ctrl+Shift+9',
+    keys: 'Control+Shift+9',
+    toggle: true,
+    active: (e) => e.isActive('taskList'),
+    can: (e) => e.can().toggleTaskList(),
+    run: (e) => e.chain().focus().toggleTaskList().run(),
+  },
+  // 상자 안이면 눌린 채로 보이고, 누르면 풀린다. 종류는 상자 무리가 고른다 (P22 FR-2520)
+  callout: {
+    id: 'callout',
+    label: '안내 상자',
+    toggle: true,
+    active: (e) => calloutAt(e) !== null,
+    can: (e) => calloutAt(e) !== null || e.can().wrapIn('callout'),
+    run: (e) => (calloutAt(e) ? liftCallout(e) : void e.chain().focus().wrapIn('callout').run()),
+  },
+  'callout-info': calloutKindAction('info'),
+  'callout-tip': calloutKindAction('tip'),
+  'callout-warning': calloutKindAction('warning'),
+  'callout-danger': calloutKindAction('danger'),
+  calloutLift: { id: 'calloutLift', label: '상자 풀기', toggle: false, can: (e) => calloutAt(e) !== null, run: liftCallout },
+  toc: {
+    id: 'toc',
+    label: '목차 넣기',
+    toggle: false,
+    can: () => true,
+    run: (e) => {
+      insertBlockAtCursor(e, e.schema.nodes.toc.create());
+      e.commands.focus();
+    },
+  },
+  image: { id: 'image', label: '그림 넣기', toggle: false, can: canUploadImages, run: () => undefined },
+  imageAlt: { id: 'imageAlt', label: '그림 설명', toggle: false, can: (e) => selectedImage(e) !== null, run: () => undefined },
+  imageDelete: { id: 'imageDelete', label: '그림 지우기', toggle: false, can: (e) => selectedImage(e) !== null, run: (e) => e.chain().focus().deleteSelection().run() },
   blockquote: {
     id: 'blockquote',
     label: '인용',
@@ -164,9 +258,9 @@ export type ToolbarGroup = readonly (FormatActionId | 'block-type')[];
 export const FULL_TOOLBAR: readonly ToolbarGroup[] = [
   ['block-type'],
   ['bold', 'italic', 'underline', 'strike', 'code'],
-  ['bulletList', 'orderedList'],
-  ['blockquote', 'codeBlock', 'horizontalRule'],
-  ['link', 'insertTable'],
+  ['bulletList', 'orderedList', 'taskList'],
+  ['blockquote', 'callout', 'codeBlock', 'horizontalRule'],
+  ['link', 'image', 'insertTable', 'toc'],
   ['undo', 'redo'],
 ];
 
@@ -175,6 +269,12 @@ export const COMPACT_TOOLBAR: readonly ToolbarGroup[] = [['bold', 'italic', 'cod
 
 /** 표 안에 있을 때만 보이는 무리 (FR-2024) — 칸 합치기·나누기는 두지 않는다(착수 쟁점 4) */
 export const TABLE_TOOLBAR: readonly FormatActionId[] = ['addRowBefore', 'addRowAfter', 'addColumnBefore', 'addColumnAfter', 'deleteRow', 'deleteColumn', 'deleteTable'];
+
+/** 안내 상자 안일 때만 보이는 무리 (P22 FR-2520) */
+export const CALLOUT_TOOLBAR: readonly FormatActionId[] = [...CALLOUT_KINDS.map((k) => `callout-${k}` as const), 'calloutLift'];
+
+/** 그림을 골랐을 때만 보이는 무리 (P22 FR-2513) */
+export const IMAGE_TOOLBAR: readonly FormatActionId[] = ['imageAlt', 'imageDelete'];
 
 // ---- 문단 형식 ----
 

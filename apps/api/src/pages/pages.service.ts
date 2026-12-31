@@ -2,9 +2,12 @@ import { BadRequestException, ConflictException, Inject, Injectable, NotFoundExc
 import {
   PAGE_POSITION_GAP,
   PAGE_TREE_MAX_DEPTH,
+  STALE_EDITOR,
   diffDocs,
   extractText,
+  imageSources,
   renderExportDocument,
+  schemaVersionNeeded,
   stampSchemaVersion,
   type CreatePageDto,
   type DocNode,
@@ -217,6 +220,8 @@ export class PagesService {
     const previous = await tx.query.pageVersions.findFirst({
       where: and(eq(pageVersions.pageId, id), eq(pageVersions.versionNo, locked.currentVersionNo)),
     });
+    // **새 노드를 모르는 화면의 저장은 받지 않는다** (P22 H절) — 그 화면의 편집기는 모르는 노드를 만나면 본문을 통째로 비우고, 기준 버전은 맞아 그대로 저장된다
+    if (previous && (dto.editorSchema ?? 1) < schemaVersionNeeded(previous.contentJson as DocNode)) throw new BadRequestException(STALE_EDITOR);
     const page = await this.appendVersion(tx, locked, dto.title, content, principal.id);
     // 본문의 멘션도 알림을 만든다 (FR-500 — 설계서는 "댓글·페이지 본문 둘 다"다).
     // 자체 점검 1이 여기 호출부가 빠진 것을 잡았다 — 오류 없이 조용히 아무 일도 안 했다.
@@ -325,13 +330,22 @@ export class PagesService {
    * **읽기 권한과 같은 판정이다** (FR-737) — `get`이 그것을 한다. 버전을 주면 그 버전을,
    * 안 주면 지금 것을 낸다.
    */
-  async exportHtml(id: string, principal: Principal, versionNo?: number): Promise<{ filename: string; html: string; versionNo: number }> {
+  async exportHtml(
+    id: string,
+    principal: Principal,
+    versionNo?: number,
+    /** 본문의 그림 주소들 → 파일에 담을 data URI (P22 FR-2550). 첨부를 읽는 것은 이 서비스의 일이 아니다 — 유스케이스가 준다 */
+    embed: (srcs: ReadonlyMap<string, number>) => Promise<ReadonlyMap<string, string>> = async () => new Map(),
+  ): Promise<{ filename: string; html: string; versionNo: number; images: number }> {
     const page = await this.get(id, principal);
     const target = versionNo === undefined ? null : await this.version(id, versionNo, principal);
     const space = await this.db.query.spaces.findFirst({ where: eq(spaces.id, page.spaceId) });
+    const doc = target?.content ?? page.content;
+    const images = await embed(imageSources(doc));
     const html = renderExportDocument({
       title: target?.title ?? page.title,
-      doc: target?.content ?? page.content,
+      doc,
+      images,
       exportedAt: new Date().toISOString(),
       spaceName: space?.name,
       versionNo: target?.versionNo ?? page.currentVersionNo,
@@ -339,7 +353,7 @@ export class PagesService {
     // **파일 이름에 제목을 그대로 쓰지 않는다.** 경로 구분자나 제어문자가 들어가면
     // 내려받는 쪽에서 엉뚱한 곳에 저장된다. 안전한 글자만 남기고 비면 페이지 id를 쓴다
     const safe = (target?.title ?? page.title).replace(/[^\p{L}\p{N}._-]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 80);
-    return { filename: `${safe || page.id}.html`, html, versionNo: target?.versionNo ?? page.currentVersionNo };
+    return { filename: `${safe || page.id}.html`, html, versionNo: target?.versionNo ?? page.currentVersionNo, images: images.size };
   }
 
   async versions(id: string, principal: Principal): Promise<PageVersionView[]> {

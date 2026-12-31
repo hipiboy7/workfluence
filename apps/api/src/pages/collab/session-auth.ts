@@ -1,5 +1,5 @@
 import { unsign } from 'cookie-signature';
-import { parseId } from '@workfluence/shared';
+import { COLLAB_SCHEMA_PARAM, parseId } from '@workfluence/shared';
 
 /**
  * WebSocket **연결 시점**에 세션을 읽는다 (P6_설계서_Collab FR-703).
@@ -66,6 +66,12 @@ export function readPageId(url: string | undefined): string | null {
   // 쿼리와 해시를 떼고 본다. `?x=1`이 붙었다고 거부할 이유는 없다
   const path = url.split(/[?#]/)[0];
   return parseId(WS_PATH.exec(path)?.[1]);
+}
+
+/** 화면이 아는 문서 판 — 알리지 않는 것은 그 값을 보내기 전의 옛 화면이다 (P22 H절) */
+export function readEditorSchema(url: string | undefined): number {
+  const v = new URLSearchParams(url?.split('#')[0].split('?')[1] ?? '').get(COLLAB_SCHEMA_PARAM);
+  return v && /^\d{1,4}$/.test(v) ? Number(v) : 1;
 }
 
 /**

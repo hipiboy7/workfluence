@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import type { Readable } from 'node:stream';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { APP_ENV, REPO_ROOT, type AppEnvToken } from '../../config/config.module';
 import { blobPath } from '../domain/blob-path';
@@ -55,6 +56,16 @@ export class LocalDiskStorage implements StorageProvider {
 
   async get(sha256: string): Promise<Buffer> {
     return readFile(this.pathOf(sha256));
+  }
+
+  async stream(sha256: string): Promise<{ size: number; data: Readable }> {
+    const file = await open(this.pathOf(sha256)); // 다 읽거나 끊기면 흐름이 닫는다(autoClose)
+    try {
+      return { size: (await file.stat()).size, data: file.createReadStream() };
+    } catch (e) {
+      await file.close();
+      throw e;
+    }
   }
 
   async has(sha256: string): Promise<boolean> {

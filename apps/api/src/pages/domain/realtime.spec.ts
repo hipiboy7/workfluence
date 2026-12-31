@@ -240,3 +240,17 @@ describe('지문을 본문으로 흉내 낼 수 없다 (P7 자체 확인)', () =
     }
   });
 });
+
+describe('그림만 있는 문서 (P22 FR-2503)', () => {
+  const image = { type: 'doc', attrs: { schemaVersion: 1 }, content: [{ type: 'image', attrs: { src: '/api/attachments/11111111-1111-4111-8111-111111111111' } }] } as DocNode;
+  const idle = { idleMs: 60_000, idleThresholdMs: 5_000, trigger: 'idle' } as const;
+
+  it('글자가 없어도 빈 문서가 아니다 — 첫 저장도, 글을 그림으로 바꾼 것도 저장된다', () => {
+    expect(shouldSaveVersion({ next: image, previous: null, ...idle }).save).toBe(true);
+    expect(shouldSaveVersion({ next: image, previous: doc('글'), ...idle }).save).toBe(true);
+  });
+
+  it('**그림만 있던 문서도 빈 문서로 덮어쓰지 않는다**', () => {
+    expect(why(shouldSaveVersion({ next: doc(''), previous: image, ...idle }))).toBe('빈 문서로 덮어쓰지 않는다');
+  });
+});

@@ -9,6 +9,7 @@ import { InAppChannel, NotificationsService } from '../notifications/notificatio
 import { PagesService } from '../pages/pages.service';
 import { PageUseCases } from '../pages/pages.usecases';
 import { SpacesService } from '../spaces/spaces.service';
+import { NO_IMAGES } from '../test/images';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../test/db';
 import { person, userLookup } from '../test/people';
 import { V1PagesController } from './v1-pages.controller';
@@ -31,7 +32,7 @@ beforeAll(async () => {
   ({ db } = await openTestDb());
   spacesSvc = new SpacesService(db);
   const pagesSvc = new PagesService(db, spacesSvc, new NotificationsService(db, new InAppChannel()));
-  const uc = new PageUseCases(pagesSvc, new AuditService(db), {} as never, { notify } as never, spacesSvc, db);
+  const uc = new PageUseCases(pagesSvc, new AuditService(db), {} as never, { notify } as never, spacesSvc, db, NO_IMAGES);
   ctrl = new V1PagesController(pagesSvc, uc, spacesSvc, live, userLookup(db));
 });
 afterAll(closeTestDb);

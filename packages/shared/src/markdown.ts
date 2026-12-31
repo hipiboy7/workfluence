@@ -1,5 +1,5 @@
-import { MARKDOWN_LIMITS } from './constants';
-import { ALLOWED_LINK_HREF, ALLOWED_MARKS, ALLOWED_NODES, extractText, type DocMark, type DocNode } from './document';
+import { MARKDOWN_LIMITS, type CalloutKind } from './constants';
+import { ALLOWED_LINK_HREF, ALLOWED_MARKS, ALLOWED_NODES, calloutKindOf, extractText, isImageSrc, type DocMark, type DocNode } from './document';
 
 /**
  * 문서 JSON → 마크다운·텍스트 (A등급, P10_설계서_Llm D.7·FR-1140~1142).
@@ -136,7 +136,7 @@ function renderHeading(node: DocNode): string {
   return inline.trim() ? `${'#'.repeat(h)} ${inline}` : '';
 }
 
-const isList = (n: DocNode) => n.type === 'bulletList' || n.type === 'orderedList';
+const isList = (n: DocNode) => n.type === 'bulletList' || n.type === 'orderedList' || n.type === 'taskList';
 
 /** 목록 항목 안의 블록들. 문단 뒤에 오는 목록은 한 줄로 붙이고(안쪽 목록), 나머지는 빈 줄로 나눈다 */
 function renderItemBody(item: DocNode): string {
@@ -158,7 +158,9 @@ function renderList(node: DocNode): string {
   for (const item of node.content ?? []) {
     if (!allowed(item)) continue;
     const marker = ordered ? `${n++}.` : '-';
-    const body = renderItemBody(item);
+    // 할 일의 네모는 표지가 아니라 항목의 첫 글이다 — 안쪽 줄은 `-` 너비만큼만 들여 쓴다 (P22 FR-2551)
+    const box = item.type === 'taskItem' ? (item.attrs?.checked === true ? '[x]' : '[ ]') : '';
+    const body = [box, renderItemBody(item)].filter(Boolean).join(' ');
     if (!body) {
       items.push(marker);
       continue;
@@ -178,6 +180,22 @@ function renderBlockquote(node: DocNode): string {
     .split('\n')
     .map((l) => (l ? `> ${l}` : '>'))
     .join('\n');
+}
+
+/** 안내 상자의 표지 — GitHub 등이 쓰는 알림 표기(P22 A.1-6). 읽는 쪽(`markdown-parse.ts`)이 같은 표를 뒤집어 쓴다 */
+export const CALLOUT_MARKERS: Readonly<Record<CalloutKind, string>> = { info: 'NOTE', tip: 'TIP', warning: 'WARNING', danger: 'CAUTION' };
+
+function renderCallout(node: DocNode): string {
+  const inner = renderBlockquote(node);
+  const head = `> [!${CALLOUT_MARKERS[calloutKindOf(node)]}]`;
+  return inner ? `${head}\n${inner}` : head;
+}
+
+/** 그림 — 정본이 받는 주소만. 설명은 한 줄이다 */
+function renderImage(node: DocNode): string {
+  const { src, alt } = node.attrs ?? {};
+  if (!isImageSrc(src)) return '';
+  return `![${typeof alt === 'string' ? escapeInline(alt.replace(/\s*[\r\n]+\s*/g, ' ')) : ''}](${src})`;
 }
 
 /** 언어 이름으로 받는 글자. 이 밖이면 뺀다 — 울타리 줄에 무엇이 붙든 코드 밖이 되지 않게 */
@@ -269,7 +287,14 @@ function renderBlock(node: DocNode): string {
       return renderHeading(node);
     case 'bulletList':
     case 'orderedList':
+    case 'taskList':
       return renderList(node);
+    case 'callout':
+      return renderCallout(node);
+    case 'image':
+      return renderImage(node);
+    case 'toc':
+      return '[TOC]';
     case 'blockquote':
       return renderBlockquote(node);
     case 'codeBlock':

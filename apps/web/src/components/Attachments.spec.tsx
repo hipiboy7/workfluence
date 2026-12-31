@@ -115,4 +115,14 @@ describe('Attachments', () => {
     expect(alert.textContent).toContain('읽기 실패');
     expect(screen.getByRole('region', { name: '첨부' })).toBeTruthy();
   });
+
+  it('그림을 지울 때는 본문의 그 자리도 바뀐다고 말한다 — 그림이 아니면 말하지 않는다 (P22 D.2)', async () => {
+    rows = [{ ...row('a1', '구성도.png'), mime: 'image/png' }, row('a2', '보고서.txt')];
+    render(<Attachments pageId="p1" canWrite />);
+    fireEvent.click(await screen.findByRole('button', { name: '구성도.png 삭제' }));
+    expect((await screen.findByRole('dialog')).textContent).toContain('그림을 볼 수 없다');
+    fireEvent.click(screen.getByRole('button', { name: '그만두기' }));
+    fireEvent.click(screen.getByRole('button', { name: '보고서.txt 삭제' }));
+    expect((await screen.findByRole('dialog')).textContent).not.toContain('그림을 볼 수 없다');
+  });
 });

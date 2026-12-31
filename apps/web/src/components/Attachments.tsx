@@ -54,6 +54,7 @@ export function Attachments({ pageId, canWrite }: { pageId: string; canWrite: bo
       body: (
         <p>
           <strong className="break-any">{a.filename}</strong>을(를) 이 페이지에서 지운다. 화면에서 되살릴 수 없다.
+          {a.mime.startsWith('image/') && ' 이 그림을 넣은 본문 자리는 — 다른 페이지에 복사한 것도 — "그림을 볼 수 없다"로 바뀐다.'}
         </p>
       ),
       confirmLabel: '지운다',

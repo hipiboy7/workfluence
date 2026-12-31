@@ -899,3 +899,57 @@ describe('흉내는 방의 복제본에 — 변경마다 복제하지 않는다 
   });
 });
 
+/** 새 노드도 같은 관문을 지난다 — 규칙은 공유 허용 목록에서 온다 (P22 FR-2501) */
+describe('그림·안내 상자·목차·할 일 (P22 FR-2501)', () => {
+  const SRC = '/api/attachments/11111111-1111-4111-8111-111111111111';
+  const el = (name: string, attrs: Record<string, unknown> = {}, ...kids: Y.XmlElement[]): Y.XmlElement => {
+    const e = new Y.XmlElement(name);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v as never);
+    e.insert(0, kids);
+    return e;
+  };
+  const add = (...e: Y.XmlElement[]) => (f: Y.XmlFragment) => f.insert(f.length, e);
+
+  it('편집기가 만드는 모양은 지나고, 적용한 문서는 정본 검증을 지난다', () => {
+    const srv = server();
+    const v = pass(
+      srv,
+      change(
+        screen(srv),
+        add(
+          el('image', { src: SRC, alt: '설명' }),
+          el('callout', { kind: 'tip' }, para('안내')),
+          el('toc'),
+          el('taskList', {}, el('taskItem', { checked: false }, para('할 일'))),
+        ),
+      ),
+      new Map(),
+    );
+    expect(v.ok).toBe(true);
+    expect(validateDocument(docFromYDoc(srv))).toEqual({ ok: true });
+  });
+
+  it('할 일을 켜고 끄는 것은 지난다', () => {
+    const owners = new Map<number, string>();
+    const srv = server();
+    const a = screen(srv);
+    pass(srv, change(a, add(el('taskList', {}, el('taskItem', { checked: false }, para('할 일'))))), owners);
+    const v = pass(srv, change(a, (f) => ((f.get(1) as Y.XmlElement).get(0) as Y.XmlElement).setAttribute('checked', true as never)), owners);
+    expect(v.ok).toBe(true);
+    expect(docFromYDoc(srv).content![1].content![0].attrs).toEqual({ checked: true });
+  });
+
+  it.each<[string, (f: Y.XmlFragment) => void]>([
+    ['바깥 그림', add(el('image', { src: 'https://example.internal/a.png' }))],
+    ['data: 그림', add(el('image', { src: 'data:image/png;base64,AAAA' }))],
+    ['그림이 아닌 우리 주소', add(el('image', { src: '/api/auth/logout' }))],
+    ['그림의 모르는 속성', add(el('image', { src: SRC, onerror: 'x()' }))],
+    ['모르는 종류의 상자', add(el('callout', { kind: 'evil' }, para('x')))],
+    ['문자열 체크', add(el('taskList', {}, el('taskItem', { checked: 'true' }, para('x'))))],
+    ['맨 위의 할 일 항목', add(el('taskItem', { checked: false }, para('x')))],
+    ['목차 안의 글', add(el('toc', {}, para('x')))],
+  ])('%s은(는) 받지 않는다', (_label, fn) => {
+    const srv = server();
+    expect(refused(judge(srv, change(screen(srv), fn))).rule).toBe('structure');
+  });
+});

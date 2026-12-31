@@ -1,4 +1,5 @@
-import { ALLOWED_LINK_HREF, ALLOWED_MARKS, ALLOWED_NODES, type DocMark, type DocNode } from './document';
+import { CALLOUT_LABELS } from './constants';
+import { ALLOWED_LINK_HREF, ALLOWED_MARKS, ALLOWED_NODES, calloutKindOf, headingsOf, type DocHeading, type DocMark, type DocNode } from './document';
 
 /**
  * 문서 JSON을 HTML로 그린다 (A등급, P6_설계서_Collab FR-730~737).
@@ -82,7 +83,37 @@ function wrapMarks(text: string, marks: DocMark[] | undefined): string {
   return out;
 }
 
-function renderNode(node: DocNode): string {
+export type RenderOptions = {
+  /** 본문의 그림 주소 → 파일 안에 담을 data URI. 없는 그림은 글로 말한다 (P22 FR-2550) */
+  images?: ReadonlyMap<string, string>;
+};
+type RenderContext = RenderOptions & {
+  /** 목차가 있는 문서의 제목들 — 목차가 없으면 `null`(제목에 자리 이름을 붙이지 않는다) */
+  toc: readonly DocHeading[] | null;
+  /** 지금까지 그린 목차 제목의 수 — `headingsOf`와 같은 차례로 세어 자리 이름이 맞는다 */
+  headingNo: number;
+  tocDrawn: boolean;
+};
+
+/** 담을 수 있는 그림 — 앱이 만든 값이지만 이 파일은 앱 밖에서 열리므로 한 번 더 본다 */
+const IMAGE_DATA_URI = /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+function renderImage(node: DocNode, ctx: RenderContext): string {
+  const alt = typeof node.attrs?.alt === 'string' ? node.attrs.alt : '';
+  const data = typeof node.attrs?.src === 'string' ? ctx.images?.get(node.attrs.src) : undefined;
+  if (data && IMAGE_DATA_URI.test(data)) return `<p class="wf-image"><img src="${data}" alt="${escapeHtml(alt)}" /></p>`;
+  return `<p class="wf-missing">[그림을 담지 못했다${alt ? `: ${escapeHtml(alt)}` : ''}]</p>`;
+}
+
+/** 맨 앞의 목차 하나만 그린다 — 목차마다 그리면 목차 수 × 제목 수로 불어나 작은 문서가 서버 메모리를 다 쓴다 (P22 A.1-9) */
+function renderToc(ctx: RenderContext): string {
+  if (!ctx.toc?.length || ctx.tocDrawn) return '';
+  ctx.tocDrawn = true;
+  const items = ctx.toc.map((h) => `<li class="wf-l${h.level}"><a href="#wf-h-${h.index}">${escapeHtml(h.text)}</a></li>`).join('');
+  return `<nav class="wf-toc"><ul>${items}</ul></nav>`;
+}
+
+function renderNode(node: DocNode, ctx: RenderContext): string {
   // **허용 목록 밖은 통째로 뺀다** (FR-732). 자식도 그리지 않는다
   if (!Object.hasOwn(ALLOWED_NODES, node.type)) return '';
 
@@ -90,21 +121,35 @@ function renderNode(node: DocNode): string {
   if (node.type === 'hardBreak') return '<br />';
   if (node.type === 'horizontalRule') return '<hr />';
 
-  const inner = (node.content ?? []).map(renderNode).join('');
+  if (node.type === 'image') return renderImage(node, ctx);
+  if (node.type === 'toc') return renderToc(ctx);
+
   if (node.type === 'heading') {
+    const inner = (node.content ?? []).map((c) => renderNode(c, ctx)).join('');
     const level = Number(node.attrs?.level ?? 1);
     const h = level >= 1 && level <= 6 ? level : 1;
-    return `<h${h}>${inner}</h${h}>`;
+    const id = ctx.toc && headingsOf(node).length ? ` id="wf-h-${ctx.headingNo++}"` : '';
+    return `<h${h}${id}>${inner}</h${h}>`;
   }
+  const inner = (node.content ?? []).map((c) => renderNode(c, ctx)).join('');
+  if (node.type === 'callout') {
+    const kind = calloutKindOf(node);
+    return `<div class="wf-callout wf-${kind}"><p class="wf-label">${CALLOUT_LABELS[kind]}</p>${inner}</div>`;
+  }
+  if (node.type === 'taskList') return `<ul class="wf-tasks">${inner}</ul>`;
+  if (node.type === 'taskItem') return `<li><span class="wf-check">${node.attrs?.checked === true ? '☑' : '☐'}</span><div>${inner}</div></li>`;
   const tag = TAGS[node.type];
   if (!tag) return inner;
   return `<${tag}${attrsOf(node)}>${inner}</${tag}>`;
 }
 
 /** 문서 본문만. 감싸는 것 없이 블록들만 그린다 */
-export function renderDocHtml(doc: DocNode): string {
-  return (doc.content ?? []).map(renderNode).join('');
+export function renderDocHtml(doc: DocNode, opts: RenderOptions = {}): string {
+  const ctx: RenderContext = { ...opts, toc: hasToc(doc) ? headingsOf(doc) : null, headingNo: 0, tocDrawn: false };
+  return (doc.content ?? []).map((n) => renderNode(n, ctx)).join('');
 }
+
+const hasToc = (n: DocNode): boolean => n.type === 'toc' || (n.content ?? []).some(hasToc);
 
 /**
  * 인쇄용 CSS. **외부 자원을 하나도 참조하지 않는다** (FR-735).
@@ -124,6 +169,20 @@ table { border-collapse: collapse; width: 100% }
 th, td { border: 1px solid #d4d4d8; padding: .4em .6em; text-align: left }
 hr { border: 0; border-top: 1px solid #d4d4d8; margin: 2em 0 }
 a { color: #1d4ed8 }
+img { max-width: 100%; height: auto }
+.wf-missing { color: #71717a }
+.wf-callout { border: 1px solid #d4d4d8; border-left-width: 4px; margin: 1em 0; padding: .4em 1em }
+.wf-label { font-weight: 700; margin: .3em 0 }
+.wf-info { border-left-color: #1d4ed8 }
+.wf-tip { border-left-color: #15803d }
+.wf-warning { border-left-color: #b45309 }
+.wf-danger { border-left-color: #b91c1c }
+.wf-toc ul, .wf-tasks { list-style: none; padding-left: 0 }
+.wf-toc .wf-l2 { padding-left: 1.2em }
+.wf-toc .wf-l3 { padding-left: 2.4em }
+.wf-tasks li { display: flex; gap: .5em }
+.wf-tasks li > div { flex: 1; min-width: 0 }
+.wf-check { margin: .5em 0 }
 .wf-meta { color: #71717a; font-size: .85em; border-bottom: 1px solid #e4e4e7; padding-bottom: .8em; margin-bottom: 1.6em }
 @media print {
   body { margin: 0; max-width: none }
@@ -131,7 +190,7 @@ a { color: #1d4ed8 }
   /* 종이에서는 링크 주소가 안 보이므로 옆에 적는다 */
   a[href^="http"]::after { content: " (" attr(href) ")"; font-size: .85em; color: #555 }
   h1, h2, h3, h4 { break-after: avoid }
-  table, pre, blockquote { break-inside: avoid }
+  table, pre, blockquote, img, .wf-callout { break-inside: avoid }
 }
 `.trim();
 
@@ -143,7 +202,7 @@ export type ExportInput = {
   spaceName?: string;
   /** 어느 버전인지. 없으면 적지 않는다 */
   versionNo?: number;
-};
+} & RenderOptions;
 
 /** 스스로 완결된 HTML 한 파일 (FR-730). 브라우저의 "인쇄 → PDF로 저장"이 PDF를 대신한다 */
 export function renderExportDocument(input: ExportInput): string {
@@ -167,7 +226,7 @@ export function renderExportDocument(input: ExportInput): string {
     '<body>',
     `<h1>${escapeHtml(input.title)}</h1>`,
     `<p class="wf-meta">${meta}</p>`,
-    renderDocHtml(input.doc),
+    renderDocHtml(input.doc, { images: input.images }),
     '</body>',
     '</html>',
     '',

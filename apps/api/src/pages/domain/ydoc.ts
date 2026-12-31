@@ -1,4 +1,4 @@
-import { BLOCK_NODES, DOCUMENT_SCHEMA_VERSION, childOrderProblem, type DocMark, type DocNode } from '@workfluence/shared';
+import { BLOCK_NODES, DOCUMENT_SCHEMA_VERSION, childOrderProblem, missingRequiredAttr, type DocMark, type DocNode } from '@workfluence/shared';
 import * as Y from 'yjs';
 
 /**
@@ -134,6 +134,8 @@ function fromYNode(node: unknown): DocNode[] {
   // **순서·개수를 어긴 요소는 떨어뜨린다** (P12 FR-1313, 보류 25). 편집기(y-tiptap)는 그런 요소를 노드로 만들지 못해 공유 문서에서 지우고
   // 이웃은 남긴다(설계서 C.2 실측) — 자식을 먼저 읽으므로 비게 된 부모도 같은 판정으로 떨어진다. 정본은 편집기가 보는 모양을 적는다
   if (childOrderProblem(el.nodeName, content.map((c) => c.type))) return [];
+  // **필수 속성이 없는 요소도** 편집기가 노드로 만들지 못해 지운다 (P22 FR-2502 — 주소 없는 그림)
+  if (missingRequiredAttr(el.nodeName, attrs)) return [];
   // (같은 판정을 `keeps`가 공유 문서에서 한다 — 멘션 자리가 정본과 같게)
   const out: DocNode = { type: el.nodeName };
   if (Object.keys(attrs).length) out.attrs = attrs;
@@ -157,7 +159,7 @@ function keeps(el: Y.XmlElement, memo: Map<Y.XmlElement, boolean>): boolean {
       kinds.push(c.nodeName);
     }
   }
-  const ok = childOrderProblem(el.nodeName, kinds) === null;
+  const ok = childOrderProblem(el.nodeName, kinds) === null && !missingRequiredAttr(el.nodeName, el.getAttributes() as Record<string, unknown>);
   memo.set(el, ok);
   return ok;
 }

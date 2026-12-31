@@ -48,8 +48,8 @@ const valid = (e: Editor) => expect(validateDocument(e.getJSON() as DocNode)).to
 const json = (e: Editor) => e.getJSON() as DocNode;
 
 describe('줄의 구성 (FR-2020·2021, 착수 쟁점 3·4)', () => {
-  it('**전체 줄** — 문단 형식, 글자 다섯, 목록 둘, 블록 셋, 링크·표 넣기, 되돌리기·다시', () => {
-    expect(FULL_TOOLBAR.flat()).toEqual(['block-type', 'bold', 'italic', 'underline', 'strike', 'code', 'bulletList', 'orderedList', 'blockquote', 'codeBlock', 'horizontalRule', 'link', 'insertTable', 'undo', 'redo']);
+  it('**전체 줄** — 문단 형식, 글자 다섯, 목록 셋, 블록 넷, 넣기 넷, 되돌리기·다시', () => {
+    expect(FULL_TOOLBAR.flat()).toEqual(['block-type', 'bold', 'italic', 'underline', 'strike', 'code', 'bulletList', 'orderedList', 'taskList', 'blockquote', 'callout', 'codeBlock', 'horizontalRule', 'link', 'image', 'insertTable', 'toc', 'undo', 'redo']);
   });
 
   it('**짧은 줄**(댓글) — 굵게·기울임·코드·목록 둘·링크', () => {

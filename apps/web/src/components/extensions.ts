@@ -6,6 +6,8 @@ import StarterKit from '@tiptap/starter-kit';
 import { ALLOWED_LINK_HREF, TABLE_LIMITS, nodeAttrProblems } from '@workfluence/shared';
 import { ySyncPluginKey } from '@tiptap/y-tiptap';
 import type { Transaction } from '@tiptap/pm/state';
+import { ImageUpload, type UploadImage } from './imageUpload';
+import { richNodes } from './richNodes';
 import { AttrStep, ReplaceAroundStep, ReplaceStep } from '@tiptap/pm/transform';
 
 /**
@@ -144,8 +146,9 @@ const BoundedTableValues = Extension.create({
  * 따로 들면 한쪽만 바뀐다. 이 목록에서 뽑은 스키마가 서버 허용 목록과 같은지를 `extensions.spec.ts`가 본다.
  *
  * `collab`이면 실행 취소를 끈다 — Yjs가 자기 실행 취소를 들고 있어 둘을 같이 두면 내 취소가 남의 편집까지 되돌린다.
+ * `upload`를 주면 그림 파일을 붙여 넣고 끌어 놓을 수 있다(P22 FR-2511) — 스키마는 바뀌지 않는다.
  */
-export function editorExtensions(opts: { collab?: boolean } = {}): AnyExtension[] {
+export function editorExtensions(opts: { collab?: boolean; upload?: UploadImage } = {}): AnyExtension[] {
   return [
     StarterKit.configure({
       ...(opts.collab ? { undoRedo: false as const } : {}),
@@ -162,5 +165,8 @@ export function editorExtensions(opts: { collab?: boolean } = {}): AnyExtension[
     boundedCell(TableCell),
     BoundedTableValues,
     PastedLinkRel,
+    // 그림·안내 상자·목차·할 일 (P22)
+    ...richNodes(),
+    ...(opts.upload ? [ImageUpload.configure({ upload: opts.upload })] : []),
   ];
 }

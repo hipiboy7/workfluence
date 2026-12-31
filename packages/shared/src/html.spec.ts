@@ -179,8 +179,7 @@ describe('renderDocHtml — 속성 (FR-732·733)', () => {
   });
 
   it('허용 목록 밖 노드는 자식까지 통째로 버린다', () => {
-    // `taskList`는 Phase 7에서 허용 목록에서 뺐다 — 편집기가 만들 수 없는 노드였다 (P7 FR-803)
-    const out = renderDocHtml(doc(p(t('앞')), { type: 'taskList', content: [p(t('할 일'))] }, p(t('뒤'))));
+    const out = renderDocHtml(doc(p(t('앞')), { type: 'iframe', content: [p(t('할 일'))] }, p(t('뒤'))));
     expect(out).toContain('앞');
     expect(out).toContain('뒤');
     expect(out).not.toContain('할 일');
@@ -212,5 +211,65 @@ describe('renderExportDocument — 머리말', () => {
     const html = renderExportDocument({ title: 'T', doc: doc(), exportedAt: '2026-09-22' });
     expect(html).not.toContain('공간:');
     expect(html).not.toContain('버전 ');
+  });
+});
+
+describe('그림·안내 상자·목차·할 일 (P22 FR-2550)', () => {
+  const SRC = '/api/attachments/0b9f6a52-3c1d-4e8a-9f00-0123456789ab';
+  const PNG = 'data:image/png;base64,iVBORw0KGgo=';
+  const h = (level: number, text: string): DocNode => ({ type: 'heading', attrs: { level }, content: [t(text)] });
+
+  it('**그림은 파일 안에 담는다** — 설명은 이스케이프한다', () => {
+    const out = renderDocHtml(doc({ type: 'image', attrs: { src: SRC, alt: '<b>"설명"' } }), { images: new Map([[SRC, PNG]]) });
+    expect(out).toBe(`<p class="wf-image"><img src="${PNG}" alt="&lt;b&gt;&quot;설명&quot;" /></p>`);
+  });
+
+  it('담지 못한 그림은 글로 말한다 — 앱의 주소를 남기지 않는다', () => {
+    const out = renderDocHtml(doc({ type: 'image', attrs: { src: SRC, alt: '화면' } }, { type: 'image', attrs: { src: SRC } }));
+    expect(out).toBe('<p class="wf-missing">[그림을 담지 못했다: 화면]</p><p class="wf-missing">[그림을 담지 못했다]</p>');
+  });
+
+  it('data URI가 그림 형식이 아니면 담지 않는다', () => {
+    for (const bad of ['data:text/html;base64,AAAA', 'data:image/svg+xml;base64,AAAA', 'https://evil.example/a.png', `${PNG}" onerror="x`]) {
+      expect(renderDocHtml(doc({ type: 'image', attrs: { src: SRC } }), { images: new Map([[SRC, bad]]) })).toContain('wf-missing');
+    }
+  });
+
+  it('안내 상자 — 종류 이름을 글로도 보인다. 모르는 종류는 정보로', () => {
+    expect(renderDocHtml(doc({ type: 'callout', attrs: { kind: 'warning' }, content: [p(t('조심'))] }))).toBe('<div class="wf-callout wf-warning"><p class="wf-label">주의</p><p>조심</p></div>');
+    expect(renderDocHtml(doc({ type: 'callout', attrs: { kind: '"><script>' }, content: [p(t('x'))] }))).toContain('wf-callout wf-info');
+  });
+
+  it('할 일 — ☑·☐를 글자로', () => {
+    const out = renderDocHtml(doc({ type: 'taskList', content: [{ type: 'taskItem', attrs: { checked: true }, content: [p(t('한 일'))] }, { type: 'taskItem', content: [p(t('할 일'))] }] }));
+    expect(out).toBe('<ul class="wf-tasks"><li><span class="wf-check">☑</span><div><p>한 일</p></div></li><li><span class="wf-check">☐</span><div><p>할 일</p></div></li></ul>');
+  });
+
+  it('목차 — 파일 안의 제목으로 가는 링크. 제목의 자리 이름은 목차가 있을 때만 붙는다', () => {
+    const out = renderDocHtml(doc({ type: 'toc' }, h(1, '하나 & 둘'), h(2, '셋'), { type: 'heading', attrs: { level: 2 } }, h(5, '다섯'), { type: 'blockquote', content: [h(3, '넷')] }));
+    expect(out).toContain('<nav class="wf-toc"><ul><li class="wf-l1"><a href="#wf-h-0">하나 &amp; 둘</a></li><li class="wf-l2"><a href="#wf-h-1">셋</a></li><li class="wf-l3"><a href="#wf-h-2">넷</a></li></ul></nav>');
+    expect(out).toContain('<h1 id="wf-h-0">');
+    expect(out).toContain('<h2 id="wf-h-1">');
+    expect(out).toContain('<h2></h2>');
+    expect(out).toContain('<h5>다섯</h5>');
+    expect(out).toContain('<h3 id="wf-h-2">');
+    expect(renderDocHtml(doc(h(1, '하나')))).toBe('<h1>하나</h1>');
+  });
+
+  it('**목차가 여럿이어도 맨 앞의 하나만 그린다** — 목차 수 × 제목 수로 불어나지 않는다', () => {
+    const many = Array.from({ length: 1000 }, (_, i) => [{ type: 'toc' }, h(1, `제목 ${i}`)]).flat();
+    const out = renderDocHtml(doc(...many));
+    expect(out.match(/<nav /g)).toHaveLength(1);
+    expect(out.length).toBeLessThan(200_000);
+  });
+
+  it('제목이 없으면 목차를 그리지 않는다', () => {
+    expect(renderDocHtml(doc({ type: 'toc' }, p(t('글'))))).toBe('<p>글</p>');
+  });
+
+  it('완결된 문서에도 그림이 담긴다', () => {
+    const out = renderExportDocument({ title: 'T', doc: doc({ type: 'image', attrs: { src: SRC } }), exportedAt: 'now', images: new Map([[SRC, PNG]]) });
+    expect(out).toContain(`src="${PNG}"`);
+    expect(out).toContain('.wf-callout');
   });
 });

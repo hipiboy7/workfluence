@@ -281,7 +281,7 @@ test('조작한 연결이 보낸 것은 문서에 들어가지 않고 그 연결
   await evil.goto('/');
   await evil.evaluate((id) => {
     const w = window as unknown as { evilWs: WebSocket; evilIn: number[][]; evilClosed: Promise<number> };
-    const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/ws/pages/${id}`);
+    const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/ws/pages/${id}?schema=3`);
     ws.binaryType = 'arraybuffer';
     w.evilWs = ws;
     w.evilIn = [];
@@ -334,7 +334,7 @@ test('조작한 연결이 보낸 것은 문서에 들어가지 않고 그 연결
     const code = await evil.evaluate(
       ([id, frame]) =>
         new Promise<number>((resolveCode) => {
-          const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/ws/pages/${id as string}`);
+          const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/ws/pages/${id as string}?schema=3`);
           ws.binaryType = 'arraybuffer';
           ws.onopen = () => ws.send(Uint8Array.from(frame as number[]));
           ws.onclose = (e) => resolveCode(e.code);

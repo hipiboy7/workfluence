@@ -14,6 +14,7 @@ import { InAppChannel, NotificationsService } from '../../notifications/notifica
 import { SettingsService } from '../../settings/settings.service';
 import { SpacesService } from '../../spaces/spaces.service';
 import { UsersService } from '../../users/users.service';
+import { NO_IMAGES } from '../../test/images';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../../test/db';
 import { PagesController } from '../pages.module';
 import { PageUseCases } from '../pages.usecases';
@@ -552,7 +553,7 @@ describe('실시간 편집의 결함 셋 (P13 C.7, FR-1460~1462)', () => {
     const ctrl = () =>
       (() => {
         const pagesSvc = new PagesService(db, new SpacesService(db), new NotificationsService(db, new InAppChannel()));
-        return new PagesController(pagesSvc, new PageUseCases(pagesSvc, new AuditService(db), gw, {} as never, new SpacesService(db), db));
+        return new PagesController(pagesSvc, new PageUseCases(pagesSvc, new AuditService(db), gw, {} as never, new SpacesService(db), db, NO_IMAGES));
       })();
     const me = () => ({ id: otherId, role: 'admin' }) as never;
     const audits = async (action: string) =>

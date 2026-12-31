@@ -1,3 +1,5 @@
+import type { Readable } from 'node:stream';
+
 /**
  * 첨부 저장소 경계 (P3_설계서_Content 3.1절, FR-410).
  *
@@ -9,6 +11,8 @@ export const STORAGE = Symbol('STORAGE');
 export interface StorageProvider {
   put(sha256: string, data: Buffer): Promise<void>;
   get(sha256: string): Promise<Buffer>;
+  /** 흘려보낸다 — 화면이 한꺼번에 여러 개를 부르는 그림을 통째로 메모리에 올리지 않는다 (P22 FR-2510). 없으면 부르는 순간 실패한다 */
+  stream(sha256: string): Promise<{ size: number; data: Readable }>;
   has(sha256: string): Promise<boolean>;
   delete(sha256: string): Promise<void>;
 }

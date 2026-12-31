@@ -1,4 +1,5 @@
-import type { DocNode } from './document';
+import { CALLOUT_LABELS } from './constants';
+import { calloutKindOf, type DocNode } from './document';
 
 /**
  * 문서 두 개를 비교한다 (A등급, P6_설계서_Collab FR-720~726).
@@ -66,8 +67,13 @@ function fingerprint(node: DocNode): string {
  */
 function blockText(node: DocNode): string {
   if (node.text !== undefined) return node.text;
-  if (!node.content) return '';
-  return node.content.map(blockText).join('');
+  // 글자가 없는 것은 이름으로 보인다 — 비워 두면 "바뀌었다"인데 무엇인지 보이지 않는다 (P22 FR-2540). 대괄호는 사람이 읽는 표시일 뿐 짝짓기에 쓰지 않는다
+  if (node.type === 'image') return typeof node.attrs?.alt === 'string' && node.attrs.alt ? `[그림: ${node.attrs.alt}]` : '[그림]';
+  if (node.type === 'toc') return '[목차]';
+  const inner = (node.content ?? []).map(blockText).join('');
+  if (node.type === 'callout') return `[${CALLOUT_LABELS[calloutKindOf(node)]}] ${inner}`;
+  if (node.type === 'taskItem') return ` ${node.attrs?.checked === true ? '☑' : '☐'} ${inner}`;
+  return inner;
 }
 
 /**

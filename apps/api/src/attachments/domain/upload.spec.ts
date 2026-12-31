@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ALLOWED_UPLOAD_EXTENSIONS } from '@workfluence/shared';
-import { ALLOWED_EXTENSIONS, canonicalMime, checkUpload } from './upload';
+import { ALLOWED_EXTENSIONS, canonicalMime, checkUpload, isImageMime } from './upload';
 
 /** A등급 (P3_설계서_Content 0절). 테스트를 먼저 썼다. */
 const ok = (over: Partial<Parameters<typeof checkUpload>[0]> = {}) =>
@@ -66,5 +66,16 @@ describe('공유 상수와의 일치', () => {
     // 관리 화면(P4)이 `ALLOWED_UPLOAD_EXTENSIONS`에서 고르고, 실제 판정은 여기 `ALLOWED`가 한다.
     // 한쪽만 늘리면 "화면에서 켰는데 올라가지 않는" 또는 "규칙 없는 확장자가 통과하는" 상태가 된다
     expect([...ALLOWED_EXTENSIONS].sort()).toEqual([...ALLOWED_UPLOAD_EXTENSIONS].sort());
+  });
+});
+
+describe('isImageMime — 화면에 그림으로 보일 형식 (P22 FR-2510)', () => {
+  it('받는 그림 넷만이다 — svg는 활성 형식이라 아니다', () => {
+    for (const m of ['image/png', 'image/jpeg', 'image/gif', 'image/webp']) expect(isImageMime(m), m).toBe(true);
+    for (const m of ['image/svg+xml', 'application/pdf', 'text/html', 'IMAGE/PNG', '']) expect(isImageMime(m), m).toBe(false);
+  });
+
+  it('허용 목록이 받아들인 그림의 저장 형식은 전부 보인다 — 올렸는데 안 보이는 그림이 없다', () => {
+    for (const ext of ['png', 'jpg', 'jpeg', 'gif', 'webp']) expect(isImageMime(canonicalMime(`a.${ext}`)), ext).toBe(true);
   });
 });

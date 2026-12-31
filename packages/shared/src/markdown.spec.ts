@@ -387,3 +387,31 @@ describe('markdownLinkTarget — 마크다운 링크의 주소 (P18 코드 리�
     expect(markdownLinkTarget('https://wiki.example.internal/pages/x')).toBe('https://wiki.example.internal/pages/x');
   });
 });
+
+describe('그림·안내 상자·목차·할 일 (P22 FR-2551)', () => {
+  const SRC = '/api/attachments/0b9f6a52-3c1d-4e8a-9f00-0123456789ab';
+  const task = (checked: boolean, ...content: DocNode[]): DocNode => ({ type: 'taskItem', attrs: { checked }, content });
+
+  it('그림 — 설명의 기호는 이스케이프하고 줄바꿈은 빈칸, 안 되는 주소는 뺀다', () => {
+    expect(md({ type: 'image', attrs: { src: SRC, alt: '화면 [1]\n둘' } })).toBe(`![화면 \\[1\\] 둘](${SRC})`);
+    expect(md({ type: 'image', attrs: { src: SRC } })).toBe(`![](${SRC})`);
+    expect(md({ type: 'image', attrs: { src: 'https://evil.example/a.png', alt: 'x' } })).toBe('');
+  });
+
+  it('안내 상자는 알림 인용으로', () => {
+    expect(md({ type: 'callout', attrs: { kind: 'info' }, content: [p(t('가')), p(t('나'))] })).toBe('> [!NOTE]\n> 가\n>\n> 나');
+    expect(['tip', 'warning', 'danger'].map((kind) => md({ type: 'callout', attrs: { kind }, content: [p(t('가'))] }).split('\n')[0])).toEqual(['> [!TIP]', '> [!WARNING]', '> [!CAUTION]']);
+    expect(md({ type: 'callout', content: [p()] })).toBe('> [!NOTE]');
+  });
+
+  it('목차는 `[TOC]` — 글자로 쓴 `[TOC]`와 `[!NOTE]`는 이스케이프된다', () => {
+    expect(md({ type: 'toc' })).toBe('[TOC]');
+    expect(md(p(t('[TOC]')))).toBe('\\[TOC\\]');
+    expect(md(bq(p(t('[!NOTE]'))))).toBe('> \\[!NOTE\\]');
+  });
+
+  it('할 일 — 안쪽 목록은 들여 쓴다', () => {
+    expect(md({ type: 'taskList', content: [task(true, p(t('가')), { type: 'taskList', content: [task(false, p(t('나')))] }), task(false, p())] })).toBe('- [x] 가\n  - [ ] 나\n- [ ]');
+    expect(md(ul(li(p(t('[ ] 글자')))))).toBe('- \\[ \\] 글자');
+  });
+});

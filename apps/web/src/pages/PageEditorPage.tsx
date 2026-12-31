@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import * as Y from 'yjs';
-import { COLLAB_LIMITS, type DocNode, type PageView, type SpaceView } from '@workfluence/shared';
+import { COLLAB_LIMITS, DOCUMENT_SCHEMA_VERSION, imageSrcOf, type AttachmentView, type DocNode, type PageView, type SpaceView } from '@workfluence/shared';
 import { ApiError, api } from '../api';
 import { useAuth } from '../auth';
 import { CollabEditor, type CollabState } from '../components/CollabEditor';
 import { EDIT_SCROLL_MARGIN, Editor } from '../components/Editor';
+import { useConfirm } from '../components/ConfirmDialog';
 import { useBarHeightVar } from '../components/stickyBars';
 import { Breadcrumbs, Loading, Notice, Page, PageHeader, StatusBadge, useDocumentTitle, useReadWide } from '../components/ui';
 import { SideSlot } from '../layout/AppLayout';
@@ -80,6 +81,8 @@ function PageEditorScreen() {
   const [busy, setBusy] = useState(false);
   // 실시간 편집을 끈 화면에서 사람이 본문을 고쳤는가 — 떠나기 전에 묻는다(아래)
   const [bodyEdited, setBodyEdited] = useState(false);
+  // 올리는 중인 그림 수 — 다 올라가 본문에 들어가기 전에 저장하면 그 그림이 빠진 채 저장된다 (P22 FR-2511)
+  const [uploading, setUploading] = useState(0);
   // 빵부스러기의 스페이스 이름 — 읽지 못해도 편집은 된다(빵부스러기만 빠진다)
   const [space, setSpace] = useState<SpaceView | null>(null);
   const [wide, toggleWide] = useReadWide();
@@ -164,6 +167,21 @@ function PageEditorScreen() {
       flushPending();
     };
   }, [sendTitle]);
+  // 본문의 그림 — 이 페이지의 첨부로 올리고 본문에는 그 주소만 담는다 (P22_설계서_RichBody D.2)
+  const uploadImage = useCallback(
+    async (file: File) => {
+      setUploading((n) => n + 1);
+      try {
+        const form = new FormData();
+        form.append('file', file);
+        const a = await api<AttachmentView>(`/api/pages/${id}/attachments`, { method: 'POST', body: form });
+        return imageSrcOf(a.id);
+      } finally {
+        setUploading((n) => n - 1);
+      }
+    },
+    [id],
+  );
   // 실시간 편집기의 문서 — 저장하고 보기로가 스냅숏을 싣는다 (P13 D.7)
   const ydoc = useRef<Y.Doc | null>(null);
   const onDoc = useCallback((d: Y.Doc | null) => {
@@ -178,8 +196,10 @@ function PageEditorScreen() {
   // 앱 안의 링크(왼쪽 칸의 트리·위 막대)로 떠나는 것은 막지 못한다 — 그것을 막는 `useBlocker`는 데이터 라우터(`createBrowserRouter`)에서만 되고
   // 이 앱은 `BrowserRouter`다(`App.tsx`). 라우터를 바꾸는 것은 모든 경로를 다시 짜는 일이라 이번에 하지 않는다
   const unsaved = collab === false && page !== null && (title !== page.title || bodyEdited);
+  // 그림을 올리는 중이면 실시간 편집에서도 묻는다 — 아직 본문에 들어가지 않아 떠나면 말없이 사라진다 (P22 병합 전 코드 리뷰)
+  const askLeave = unsaved || uploading > 0;
   useEffect(() => {
-    if (!unsaved) return;
+    if (!askLeave) return;
     const ask = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       // Chrome·Edge 119 전은 이 값이 있어야 묻는다
@@ -187,7 +207,12 @@ function PageEditorScreen() {
     };
     window.addEventListener('beforeunload', ask);
     return () => window.removeEventListener('beforeunload', ask);
-  }, [unsaved]);
+  }, [askLeave]);
+  const [confirm, dialog] = useConfirm();
+  const leaveWhileUploading = async () => {
+    const ok = await confirm({ title: '그림을 올리는 중이다', body: '지금 나가면 이 그림은 본문에 들어가지 않는다.', confirmLabel: '나간다' });
+    if (ok) nav(`/pages/${id}`);
+  };
 
   const save = async () => {
     // **실시간 편집에서는 서버가 이미 저장하고 있다.** 여기서 또 PATCH를 보내면
@@ -243,7 +268,7 @@ function PageEditorScreen() {
     setBusy(true);
     setSaveError(null);
     try {
-      await api<PageView>(`/api/pages/${id}`, { method: 'PATCH', json: { title, content: doc, baseVersionNo: page.currentVersionNo } });
+      await api<PageView>(`/api/pages/${id}`, { method: 'PATCH', json: { title, content: doc, baseVersionNo: page.currentVersionNo, editorSchema: DOCUMENT_SCHEMA_VERSION } });
       nav(`/pages/${id}`);
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
@@ -284,9 +309,19 @@ function PageEditorScreen() {
       <SideSlot>
         <SpaceSideNav spaceId={page.spaceId} currentPageId={id} />
       </SideSlot>
+      {dialog}
       <div className="edit-canvas">
         <div ref={editBarRef} className="edit-bar">
-          <Link to={`/pages/${id}`}>← 보기로</Link>
+          <Link
+            to={`/pages/${id}`}
+            onClick={(e) => {
+              if (!uploading) return;
+              e.preventDefault();
+              void leaveWhileUploading();
+            }}
+          >
+            ← 보기로
+          </Link>
           {collab ? (
             <>
               <span className="muted" role="status">
@@ -309,9 +344,9 @@ function PageEditorScreen() {
           <button
             type="button"
             className="primary"
-            title={collab ? '지금 바로 버전을 남기고 보기로 간다' : undefined}
+            title={uploading ? '그림을 다 올린 뒤에 저장한다' : collab ? '지금 바로 버전을 남기고 보기로 간다' : undefined}
             onClick={() => void save()}
-            disabled={busy || conflict !== null || offline}
+            disabled={busy || conflict !== null || offline || uploading > 0}
           >
             {busy ? '저장 중…' : collab ? '저장하고 보기로' : '저장'}
           </button>
@@ -392,6 +427,7 @@ function PageEditorScreen() {
                   labelledBy={BODY_LABEL_ID}
                   scrollMargin={EDIT_SCROLL_MARGIN}
                   toolbar="full"
+                  uploadImage={uploadImage}
                 />
               ) : (
                 <Editor
@@ -401,6 +437,7 @@ function PageEditorScreen() {
                   labelledBy={BODY_LABEL_ID}
                   scrollMargin={EDIT_SCROLL_MARGIN}
                   toolbar="full"
+                  uploadImage={uploadImage}
                 />
               )}
             </div>

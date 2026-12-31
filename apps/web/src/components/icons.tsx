@@ -189,6 +189,35 @@ export const TableIcon = () => (
   </Svg>
 );
 
+export const TaskListIcon = () => (
+  <Svg>
+    <path d="M12 6h8M12 12h8M12 18h8" />
+    <path d="M4 6l1.5 1.5L8.5 4.5M4 12l1.5 1.5 3-3" />
+    <rect x="4" y="16" width="4.5" height="4.5" rx="1" />
+  </Svg>
+);
+
+export const CalloutIcon = () => (
+  <Svg>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <path d="M12 11v5M12 8v.01" />
+  </Svg>
+);
+
+export const TocIcon = () => (
+  <Svg>
+    <path d="M4 6h12M8 12h8M8 18h8M20 6v.01M20 12v.01M20 18v.01" />
+  </Svg>
+);
+
+export const ImageIcon = () => (
+  <Svg>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <circle cx="8.5" cy="9.5" r="1.5" />
+    <path d="M4 18l5-5 3 3 4-4 4 4" />
+  </Svg>
+);
+
 export const UndoIcon = () => (
   <Svg>
     <path d="M9 14L4 9l5-5" />

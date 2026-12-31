@@ -1,5 +1,6 @@
 import { ConflictException, Controller, NotFoundException, Delete, Get, Inject, Param, Patch, Post, Query, Req, Res, Body } from '@nestjs/common';
 import {
+  DOCUMENT_SCHEMA_VERSION,
   capItems,
   docToBody,
   v1CreatePageDto,
@@ -132,7 +133,7 @@ export class V1PagesController {
     @Req() req: Request,
   ): Promise<V1PageView> {
     const current = await this.assertWritableNow(id, me);
-    await this.uc.update(id, { title: dto.title ?? current.title, content: dto.doc ?? current.content, baseVersionNo: dto.baseVersionNo }, me, metaOf(req));
+    await this.uc.update(id, { title: dto.title ?? current.title, content: dto.doc ?? current.content, baseVersionNo: dto.baseVersionNo, editorSchema: DOCUMENT_SCHEMA_VERSION }, me, metaOf(req));
     return this.view(id, me, query.format);
   }
 
