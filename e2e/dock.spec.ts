@@ -11,7 +11,7 @@ import { cleanup, createAdmin, createMember, newAdmin, openAccountMenu } from '.
  * 포트를 주었는데 앱이 도킹을 켜지 않았으면 건너뛰지 않고 실패한다
  */
 const PORT = Number(process.env.E2E_DOCK_PORT ?? 0);
-const SECRET = process.env.E2E_DOCK_SECRET ?? 'e2e-dock-secret-0123456789abcdef0123';
+const SECRET = process.env.E2E_DOCK_SECRET ?? 'e2e-dock-dock-dock-dock-dock-dock';
 const NAME = '시험 도우미';
 const stamp = Date.now();
 const MEMBER = { username: `e2e-dock-${stamp}`, displayName: `E2E 도킹${stamp}`, password: 'E2e-Dock-2026!' };

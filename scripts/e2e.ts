@@ -7,7 +7,7 @@
  *
  * **도킹(Phase 25 — `e2e/dock.spec.ts`)만 따로 돈다.** 도킹을 켜면 'LLM 질문' 자리가 바뀌어 `e2e/llm.spec.ts`와 한 api에서 함께 돌 수 없다. 그 파일은
  * `E2E_DOCK_PORT`가 없으면 까닭을 말하며 건너뛰고, 있으면 그 포트에 가짜 모듈을 띄운다. 돌릴 때는 api를 `WF_DOCK_URL=http://127.0.0.1:<그 포트>` ·
- * `WF_DOCK_SECRET=e2e-dock-secret-0123456789abcdef0123`(다르게 했으면 `E2E_DOCK_SECRET`으로 알린다)으로 띄우고 `E2E_DOCK_PORT=<그 포트>`를 두고 이 파일만
+ * `WF_DOCK_SECRET=e2e-dock-dock-dock-dock-dock-dock`(다르게 했으면 `E2E_DOCK_SECRET`으로 알린다)으로 띄우고 `E2E_DOCK_PORT=<그 포트>`를 두고 이 파일만
  * 고른다: `pnpm test:e2e dock.spec.ts`
  *
  * **`.env`를 여기서 읽어 넘긴다.** fixtures가 `WF_DATABASE_URL`로 계정을 직접 만드는데,

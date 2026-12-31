@@ -282,7 +282,7 @@ describe('누가 쓰나', () => {
   it('업그레이드 요청은 도킹에 닿지 않는다 — 소켓이 응답 없이 남지도 않는다', async () => {
     const text = await new Promise<string>((ok) => {
       let got = '';
-      const s = connect(on.port, '127.0.0.1', () => s.write(`GET /dock/api/events HTTP/1.1\r\nHost: x\r\nCookie: ${alice.cookie}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`));
+      const s = connect(on.port, '127.0.0.1', () => s.write(`GET /dock/api/events HTTP/1.1\r\nHost: x\r\nCookie: ${alice.cookie}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\nSec-WebSocket-Version: 13\r\n\r\n`));
       s.on('data', (d) => (got += d.toString()));
       s.on('close', () => ok(got));
     });

@@ -11,3 +11,5 @@ ecf3c884adc5df87a62915a3b164726b415ae26c:packages/shared/src/schemas.spec.ts:gen
 2a26714bd15a5dc83327e12668ebb5d098c87f87:apps/api/src/api-tokens/domain/jwt.spec.ts:generic-api-key:9
 396e95f8eecdca3bac0f4b4949a74f4c945b3deb:packages/shared/src/api-token.spec.ts:generic-api-key:15
 47e029bed7beec7b868f63cdca0af8b81037e683:apps/api/src/audit/audit.token.integration.spec.ts:generic-api-key:16
+5ef585cb32234fc65ba4341384d5e9bda5561175:scripts/e2e.ts:generic-api-key:10
+5df08a48cd419dc2ecf83aae1d554c6a56004d7b:apps/api/src/dock/dock.integration.spec.ts:generic-api-key:265
