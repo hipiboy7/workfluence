@@ -51,7 +51,8 @@ describe('PageAccessService', () => {
   it('**볼 수 없는 페이지·없는 페이지·지운 페이지·지운 스페이스의 페이지가 같은 말로 404다** (FR-2602, 보류 34)', async () => {
     const missing = await messageOf(svc.context(randomUUID(), outsider));
     expect(missing).toBe('NotFoundException: 페이지를 찾을 수 없다');
-    for (const call of [svc.context(pageId, outsider), svc.assertWrite(pageId, outsider), svc.assertComment(pageId, outsider)]) expect(await messageOf(call)).toBe(missing);
+    // 하나씩 부른다 — 함께 시작하고 차례로 기다리면 뒤의 거절이 처리되지 않은 채 남는다
+    for (const ask of ['context', 'assertWrite', 'assertComment'] as const) expect(await messageOf(svc[ask](pageId, outsider))).toBe(missing);
     expect(await svc.find(pageId, outsider)).toBeNull();
 
     await db.update(spaces).set({ deletedAt: new Date() }).where(eq(spaces.id, spaceId));
