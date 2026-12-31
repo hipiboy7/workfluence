@@ -4,7 +4,7 @@
 - 규칙: [`CLAUDE.md`](../CLAUDE.md) — 어떤 규칙으로
 - 요청 기록: [`docs/prompts/`](prompts) 아래 사용자 요청 원문 (`CLAUDE.md` 11절)
 - 작성일: 2026-09-16 / 작성 LLM: Claude Opus 5
-- 상태: **Phase 22까지 구현 완료** (2026-12-31). Phase 21(채팅, F-016과 보완 F-017~F-024)은 2026-12-31에 `main`에 병합했다. Phase 22(본문의 그림·안내 상자·목차·할 일, F-027)도 같은 날 병합했다. Phase 24(화면의 색·글·모양과 어둡게 보기, F-031)는 `impl-phase24`에서 끝났고 병합 전이다. Phase별 상세는 `P{N}_설계서_*.md`에 있다
+- 상태: **Phase 22까지 구현 완료** (2026-12-31). Phase 21(채팅, F-016과 보완 F-017~F-024)은 2026-12-31에 `main`에 병합했다. Phase 22(본문의 그림·안내 상자·목차·할 일, F-027)도 같은 날 병합했다. Phase 24(화면의 색·글·모양과 어둡게 보기, F-031)는 `impl-phase24`에서, Phase 25(도킹, F-032)는 그 위의 `impl-phase25`에서 끝났고 둘 다 병합 전이다. Phase별 상세는 `P{N}_설계서_*.md`에 있다
 
 ## 0. 범위 문서와의 경계
 
@@ -23,7 +23,7 @@
     │ HTTPS
     ▼
 [nginx]  TLS 종단 · X-Forwarded-* 전달 · WebSocket 프록시(실시간 편집·채팅) · 업로드 상한
-         흐름 응답(LLM 질문)은 앱이 `X-Accel-Buffering: no`로 버퍼링을 끈다
+         흐름 응답(LLM 질문)은 앱이 `X-Accel-Buffering: no`로 버퍼링을 끈다. `/dock/`은 nginx가 모으지 않는다(P25)
     │ HTTP (컨테이너 네트워크)
     ▼
 [api]    NestJS. REST API + 빌드된 SPA 정적 서빙 (한 프로세스)
@@ -33,6 +33,7 @@
 [postgres]  문서·사용자·감사로그       [사내 IdP]  외부. Discovery·JWKS
                                        [사내 메일 API]  외부. 멘션 알림·비밀번호 재설정 링크(P19) — 요청 모양은 사용자가 준 설명대로(P18), 실연동은 현장에서 (보류 18)
                                        [사내 LLM (vLLM)]  외부. OpenAI 호환. 관리자가 등록한 주소 (보류 29)
+                                       [대화 모듈]  선택. 안쪽 망의 다른 컨테이너. api가 `/dock/`을 중계한다 (P25, 보류 41)
     │
     ▼
 [볼륨]  postgres_data · attachments(Phase 3)
@@ -87,6 +88,7 @@ workfluence/
 │   │   │   │                     [P19] compose의 재설정 메일
 │   │   │   ├── llm/              [P10] 사내 LLM 질문 — domain/{secret,openai,think,conversation}.ts ·
 │   │   │   │                     LLM_CLIENT 경계(OpenAI 호환 어댑터) · NDJSON 중계 · 보관 규칙 · 만료 정리
+│   │   │   ├── dock/             [P25] 도킹 — 중계(dock.relay, 본문 처리기 앞에서 시작해 거기서 끝난다) · 살핌(dock.health) · 멈춤 · 감사. 배선은 bootstrap.ts
 │   │   │   └── chat/             [P21] 채팅 — ChatService(방·메시지·읽음) · ChatHub(사건 → 연결) · ChatGateway(WebSocket, 화면·headless 두 입구) ·
 │   │   │                         chat.controller.ts(화면용 REST) · chat-api-rate.guard.ts · domain/{ws-path,send-rate,send-limiter}.ts  (headless용 REST는 v1/v1-chat.controller.ts)
 │   │   └── drizzle/              마이그레이션 SQL (커밋)
@@ -142,6 +144,7 @@ shared  ←  api(config → db → common → 기능 모듈)
 | `llm.ts` | LLM 질문의 흐름 줄(NDJSON) 모양·줄 나누기·줄 읽기, LLM 주소 판정 | 서버가 쓰고 화면이 읽는다. 주소 판정은 관리 화면과 서버가 같아야 한다 |
 | `markdown.ts` | 문서 JSON → 마크다운·텍스트(페이지 복사), 마크다운 안에 넣을 글자(`markdownText`)·링크 주소(`markdownLinkTarget`) | 허용 목록이 `document.ts`와 한 곳에서 나와야 한다. 평문 추출은 검색 인덱스와 같은 함수다. 메일(P18)도 같은 이스케이프 규칙을 쓴다 |
 | `mail.ts` | 사내 메일 API 설정의 판정 — 보내는 주소·인증 헤더 이름과 값, 본문 형식 (P18) | 기동 검사(`env.ts`)가 쓴다. 비밀은 인증 헤더로만 받는다 |
+| `dock.ts` | 도킹 규격 판 1의 우리 쪽 — 주소·머리말·주고받는 글·health의 판정과 상수 (P25) | 서버(중계)와 화면(칸)이 같은 규격을 읽는다. 가짜 모듈과의 시험도 이 값을 쓴다 |
 | `chat.ts` | 채팅의 규칙 — 본문 판정, 클라이언트·서버 프레임 모양과 파서(모르는 칸·type은 받지 않는다), 1:1 쌍 열쇠, 초대 판정, 쪽 나누기, 요청 본문(zod)·응답 스키마(공개 API 명세가 그대로 싣는다), 연결 닫힘 코드(`CHAT_CLOSE`) (P21) | 서버(`apps/api/src/chat/`)·화면·공개 API 명세가 같은 것을 쓴다 |
 
 전부 **A등급**(테스트 먼저, ≥90%)이다. 입출력이 결정적이고 외부 의존이 없다.
@@ -237,6 +240,7 @@ shared  ←  api(config → db → common → 기능 모듈)
 | 실시간 상태 | Yjs (`page_realtime`). **JSON이 정본이고 이것은 파생** | 게이트웨이가 상태를 읽고 쓰는 지점 | 다른 CRDT, 또는 실시간 편집을 끄는 것(`WF_COLLAB_ENABLED=false`) |
 | 알림 발송 | 앱 안 알림함 + 사내 메일 API | `MAIL_SENDER` 토큰 (`mock`/`http`) — 요청 모양은 `apps/api/src/mail/domain/request.ts` 한 곳(P18) | 사내 메신저, 다른 메일 게이트웨이 |
 | LLM 질문 | 사내 LLM의 OpenAI 호환 API (vLLM) | `LLM_CLIENT` 토큰 (`openai.client.ts`) | 다른 형식의 사내 LLM 게이트웨이. 형식 읽기는 `domain/openai.ts` |
+| 대화 도우미 | 없음(예전 LLM 질문) 또는 도킹 모듈 하나 | 규격 `docs/P25_규격_Dock.md` — 주입 토큰이 아니라 HTTP와 주고받는 글이 경계다. 판정은 공유 `dock.ts` | 다른 모듈, 규격의 다음 판 |
 
 테스트에서는 이 인터페이스의 대역(fake)을 쓴다. 단 **PostgreSQL은 대역을 쓰지 않는다** — SQL·제약·트랜잭션이 곧 로직이라 대역으로 검증하면 실패를 놓친다.
 
@@ -329,6 +333,8 @@ shared  ←  api(config → db → common → 기능 모듈)
 | 20 | RHEL 9에 반입(F-014) — 들고 갈 것의 목록(설치및실행가이드 0.1절 — 반입 묶음, 서버에 Docker가 없으면 Docker 묶음), Docker 묶음(`pnpm release:docker` — `scripts/docker-bundle.ts`, 빌드 서버에 깔린 판의 RPM·`PACKAGES.txt`·Docker 공개키·지문. 판정은 공유 `release.ts`의 `DOCKER_BUNDLE_RPMS`·`dockerKeyProblem`·`rpmSignatureProblems`·`formatPackages`), RHEL 9 준비(설치및실행가이드 0.3·0.4절 — 서명은 임시 RPM DB로 판정하고 dnf도 보게 한다·부딪히는 패키지·망 대역·SELinux를 끄지 않는다·firewalld는 Docker가 연 포트를 거르지 않는다). 앱의 동작·구성·설정 키·의존성 변경 없음 |
 | 21 | 채팅과 headless 접속(F-016) — `chat/` 모듈(방·메시지·읽음·사람 찾기 `ChatService`, 사건을 연결로 알리는 `ChatHub`, 한 서버에 편집 게이트웨이와 **경로로 나눠 붙는** WebSocket `ChatGateway`: 화면은 세션 쿠키+같은 출처, headless는 `Authorization: Bearer`), 표 넷(`0015_chat` — 안내 줄 `0016_chat_notices`, 나간 사람 조회 인덱스 `0017_chat_leave_idx`), 방 정보의 `pastMembers`·`members[].username`(F-021·F-022), 환경변수 7개(`WF_CHAT_*`), 로그 event `chat.*` 9개, 공유 계약 `chat.ts`, `RevocationBus.revokeToken`(토큰 하나의 폐기를 그 토큰의 연결에), 공개 API 명세에 채팅 REST 9개와 실시간 연결 규칙, 화면 `ChatPage`(연결 상태 기계 `chatLink.ts`·상태 계산 `chatState.ts`) |
 | 22 | 본문의 그림·안내 상자·목차·할 일(F-027) — 문서 스키마 3(허용 목록에 `image`·`callout`·`toc`·`taskList`·`taskItem`, 필수 속성 `REQUIRED_ATTRS`, 빈 문서 판정 `isBlankDocument`), 그림 보기 `GET /api/attachments/:id/image`(첨부가 달린 페이지의 읽기 권한을 판정하고 다운로드로 감사하지 않는다), 내보내기가 그림을 파일 안에 담는다(합계 `EXPORT_LIMITS`), 편집기 노드 `richNodes.ts`·올리기 `imageUpload.ts`. 표·새 `WF_` 키 없음 |
+| 24 | 화면의 색·글·모양과 어둡게 보기(F-031) — 토큰 두 묶음(`styles.css` 맨 위 — 첫 묶음은 받은 값이라 통째로만 바꾼다, 둘째는 우리 보정), 테마 판정 `apps/web/src/theme.ts`(React 밖, `wf:theme-change`를 낸다), 첫 그림 전에 붙이는 `themeStart.ts`. 박힌 색과 대비는 `styles.spec.ts`가 본다. API·DB·설정 키·의존성 변경 없음 |
+| 25 | 도킹(F-032) — `dock/` 모듈(중계·살핌·멈춤·감사), 배선을 `main.ts`와 시험이 같이 쓰는 `bootstrap.ts`, 세션 판정을 가드와 중계가 같이 쓰는 `auth/session-check.ts`, 예전 LLM의 쓰기를 409로 막는 `llm/llm-write.guard.ts`, 공유 계약 `dock.ts`, 환경변수 넷(`WF_DOCK_*`), 감사 `dock.ask`, 로그 event `dock.*`, 화면 `DockPage`·`LlmBasicPage`·`dock.tsx`(상태)·`dockFrame.ts`(주고받는 글). compose의 모듈 자리는 고르지 않으면 없다. 표·의존성 변경 없음 |
 
 ## 11. 확장점 — 기능 하나를 더하려면 어디를 만지나
 
@@ -364,6 +370,7 @@ shared  ←  api(config → db → common → 기능 모듈)
 | 검색 엔진 교체 | 6절 축 | M | 같음. 색인은 파생 데이터라 재생성 가능하다 |
 | 외부 시스템 알림 (메일·메신저) | ③ + 설정 | M | 폐쇄망에서 닿는 곳인지 먼저 확인 |
 | 사내 LLM의 형식이 다르다 (다른 게이트웨이) | 6절 축 | M | `LLM_CLIENT` 뒤의 어댑터(`apps/api/src/llm/openai.client.ts`)와 형식 읽기(`domain/openai.ts`)만 바꾼다 |
+| 대화 모듈을 바꾸거나 규격의 판이 오른다 | 6절 축 | S · M | 같은 판의 다른 모듈은 설정만 바꾼다. 판이 오르면 공유 `dock.ts`와 `apps/api/src/dock/`·화면의 `dockFrame.ts`를 고치고 H-번호 시험을 다시 본다 |
 | 사내 메일 API의 형식이 다르다 (현장의 API가 다른 필드·성공 판정) | 6절 축 | S | 요청 모양(`apps/api/src/mail/domain/request.ts`)과 그 시험만 바꾼다. 주소·형식·보내는 이름·인증 헤더는 이미 설정이다(P18) |
 | 사람에게 **다른 행위도** 맡긴다 | 권한 판정 | L | `DELEGABLE_ACTIONS`와 규칙표 `DELEGATION`(`packages/shared/src/permissions.ts` — 받는 역할과 주는 사람)에 하나 더하고, 마이그레이션으로 `users_grants_known_chk`·`users_grants_holder_chk`를 고친다 — 잊으면 `apps/api/src/db/constraints.integration.spec.ts`가 둘이 다르다고 막는다. 사용자 관리 화면의 이름표(`GRANT_LABELS`)는 타입이 채우라고 한다. 받은 사람은 행위자가 할 수 없는 위임을 가진 셈이 되므로 관리의 우열(`canManageUser`)이 저절로 따라간다 |
 | 프로그램·에이전트도 쓰게 한다(공개 API v1에 경로를 더한다) | ③ + 경로 표 | S~M | 화면용과 **같은 서비스·유스케이스**를 부르는 얇은 컨트롤러(`apps/api/src/v1/`, `@UseV1()`)를 더하고, **경로 표 `V1_OPERATIONS`**(`packages/shared/src/v1-spec.ts`)에 한 줄 + 응답 스키마(`v1-responses.ts`)를 더한다. 빠뜨리면 계약 시험(`v1-openapi.contract.integration.spec.ts`)이 막는다. 규칙을 컨트롤러에 다시 쓰지 않는다 — 유스케이스에 없으면 유스케이스로 먼저 옮긴다. 설계는 [설계서_PublicApi](spinoff/public-api/설계서_PublicApi.md), 쓰는 법은 [API 사용가이드](spinoff/public-api/API사용가이드.md) |
@@ -386,7 +393,7 @@ shared  ←  api(config → db → common → 기능 모듈)
 ### 11.4 확장을 싸게 유지하는 규칙
 
 - **판정은 한 곳에서.** 권한·정책 판정을 화면에서 다시 구현하지 않는다. 서버가 응답에 판정 결과를 실어 보내고 화면은 그대로 쓴다.
-- **교체 가능한 축은 인터페이스 뒤에.** 6절의 여섯 축은 구현을 갈아도 상위 로직이 안 바뀐다. 새 기능이 그 축에 걸리면 축을 늘리지 말고 구현을 더한다.
+- **교체 가능한 축은 인터페이스 뒤에.** 6절의 축들은 구현을 갈아도 상위 로직이 안 바뀐다. 새 기능이 그 축에 걸리면 축을 늘리지 말고 구현을 더한다.
 - **파생 데이터는 재생성 가능하게.** 검색 색인처럼 원본에서 다시 만들 수 있는 것은 정본으로 취급하지 않는다.
 - **새 문서 종류를 만들기 전에 기존 문서에 절을 더할 수 없는지 본다** (`CLAUDE.md` 10절).
 - **순환 참조를 만들지 않는다.** 두 모듈이 함께 쓰는 변환 함수는 제3의 파일로 뺀다. CommonJS에서 순환이 생기면 타입 검사는 통과하고 기동만 실패한다 (2.1절).
