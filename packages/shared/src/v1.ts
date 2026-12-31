@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ASSIGNABLE_MEMBER_ROLES, CATEGORY_NAME_MAX, LIST_SEARCH_MAX, MARKDOWN_LIMITS, SPACE_STATUSES } from './constants';
+import { ASSIGNABLE_MEMBER_ROLES, CATEGORY_NAME_MAX, LIST_SEARCH_MAX, MARKDOWN_LIMITS, SPACE_STATUSES, type PageRestriction } from './constants';
 import { extractText, validateDocument, type DocNode } from './document';
 import { renderDocMarkdown } from './markdown';
 import { parseMarkdown } from './markdown-parse';
@@ -184,6 +184,8 @@ export type V1PageView = {
   position: number;
   currentVersionNo: number;
   updatedAt: string;
+  /** 이 페이지에 직접 건 제한의 단계 — **읽기만 한다**. 거는 길은 화면뿐이다 (P23 A.1-6) */
+  restriction: PageRestriction;
   format: V1ReadFormat;
   body: string | DocNode;
   ancestors: V1Ancestor[];

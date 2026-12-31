@@ -155,6 +155,7 @@ describe('감사 기록 단계 (P17 F-010 10번, FR-1840) — 필수는 늘, 양
       'page.collab.flush',
       'page.collab.title',
       'page.delete',
+      'page.restrict',
       'trash.purge',
       'audit.purge',
       'page.collab.reject',

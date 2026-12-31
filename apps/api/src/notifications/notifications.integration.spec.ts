@@ -1,4 +1,4 @@
-import type { DocNode, Principal } from '@workfluence/shared';
+import { DOCUMENT_SCHEMA_VERSION, type DocNode, type Principal } from '@workfluence/shared';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { CommentsService } from '../comments/comments.service';
@@ -7,7 +7,9 @@ import { PagesService } from '../pages/pages.service';
 import { comments, notifications, pages, spaceMembers, spaces, users } from '../db/schema';
 import { SpacesService } from '../spaces/spaces.service';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../test/db';
-import { InAppChannel, NotificationsService } from './notifications.service';
+import { testNotifications } from '../test/notifications';
+import { restrict } from '../test/people';
+import { NotificationsService } from './notifications.service';
 
 /** B등급 (P4_설계서_Admin E절). 실제 PostgreSQL. */
 
@@ -36,7 +38,7 @@ const team = (me: Principal) => spacesSvc.create({ name: '팀', kind: 'team', ca
 beforeAll(async () => {
   ({ db } = await openTestDb());
   spacesSvc = new SpacesService(db);
-  svc = new NotificationsService(db, new InAppChannel());
+  svc = testNotifications(db);
   commentsSvc = new CommentsService(db, new PageAccessService(db, spacesSvc), svc);
   pagesSvc = new PagesService(db, spacesSvc, new PageAccessService(db, spacesSvc), svc);
 });
@@ -121,6 +123,47 @@ describe('멘션 알림 (FR-500~504)', () => {
     await commentsSvc.create(pid, { body: body('@leaver 돌아왔네') }, owner, undefined, (m) => outcomes.push(m));
     expect(await svc.list(leaver, 20)).toHaveLength(1);
     expect(outcomes.flatMap((o) => o.recipients)).toHaveLength(1);
+  });
+});
+
+describe('페이지의 보기 제한 (P23 FR-2603·2604)', () => {
+  it('**볼 수 없는 사람은 멘션해도 알림도 메일도 가지 않는다** — 같은 Crew여도, 상위에서 물려받은 제한이어도', async () => {
+    const owner = await user('owner');
+    const mate = await user('mate');
+    const other = await user('other');
+    await db.update(users).set({ email: 'mate@example.internal' }).where(eq(users.id, mate.id));
+    await db.update(users).set({ email: 'other@example.internal' }).where(eq(users.id, other.id));
+    const sp = await team(owner);
+    for (const username of ['mate', 'other']) await spacesSvc.addMember(sp.id, { username, role: 'editor' }, owner);
+    const top = await page(sp.id, owner.id);
+    const child = await db.transaction((tx) => pagesSvc.create({ spaceId: sp.id, parentId: top, title: '하위', content: body('처음') }, owner, tx));
+    await restrict(db, top, 'view', owner, { view: [other] });
+    const outcomes: { recipients: { email: string }[] }[] = [];
+    // 댓글 · 저장 · 새 페이지 · 실시간 편집의 자동 저장 — 멘션이 생기는 길마다
+    await commentsSvc.create(child.id, { body: body('@mate @other 확인') }, owner, undefined, (m) => outcomes.push(m));
+    await db.transaction((tx) => pagesSvc.update(child.id, { title: '하위', content: body('@mate @other 봐 줘'), baseVersionNo: 1, editorSchema: DOCUMENT_SCHEMA_VERSION }, owner, tx, (m) => outcomes.push(m)));
+    await db.transaction((tx) => pagesSvc.create({ spaceId: sp.id, parentId: top, title: '또', content: body('@mate @other') }, owner, tx, (m) => outcomes.push(m)));
+    const third = await db.transaction((tx) => pagesSvc.create({ spaceId: sp.id, parentId: top, title: '셋', content: body('빈 글') }, owner, tx));
+    await db.transaction((tx) => pagesSvc.saveCollabVersion(third.id, '셋', body('@mate @other'), owner.id, tx, new Map([['mate', [owner.id]], ['other', [owner.id]]]), (m) => outcomes.push(m)));
+    expect(await svc.list(mate, 20)).toEqual([]);
+    expect(await svc.list(other, 20)).toHaveLength(4);
+    expect(outcomes.map((o) => o.recipients.map((r) => r.email))).toEqual(Array(4).fill(['other@example.internal']));
+  });
+
+  it('**알림이 간 뒤에 제한이 걸리면 제목을 가린다** — 알림 줄은 남는다. 풀면 다시 보인다', async () => {
+    const owner = await user('owner');
+    const mate = await user('mate');
+    const sp = await team(owner);
+    await spacesSvc.addMember(sp.id, { username: 'mate', role: 'editor' }, owner);
+    const pid = await page(sp.id, owner.id);
+    await commentsSvc.create(pid, { body: body('@mate 확인') }, owner);
+    const titles = async () => (await svc.list(mate, 20)).map((n) => n.pageTitle);
+    const [title] = await titles();
+    expect(title).toBeTruthy();
+    await restrict(db, pid, 'view', owner, { edit: [owner] });
+    expect(await titles()).toEqual([null]);
+    await restrict(db, pid, 'edit', owner, { edit: [owner] });
+    expect(await titles()).toEqual([title]);
   });
 });
 
@@ -323,9 +366,9 @@ describe('멘션을 만든 사람 — `mentionedBy` (P8)', () => {
   }
 
   it('**부른 사람은 저장한 사람이 아니라 그 멘션을 만든 사람이다** (FR-900)', async () => {
-    const { mate, typist, sp, pid } = await setup();
+    const { mate, typist, pid } = await setup();
     // 저장한 사람(마지막으로 키를 누른 사람)은 mate 자신이다 — 예전에는 이것이 "부른 사람"이 됐다
-    const r = await svc.notifyMentions({ doc: body('@mate 확인'), pageId: pid, spaceId: sp.id, actorId: mate.id, mentionedBy: by({ mate: [typist.id] }) });
+    const r = await svc.notifyMentions({ doc: body('@mate 확인'), pageId: pid, actorId: mate.id, mentionedBy: by({ mate: [typist.id] }) });
 
     expect(r.count).toBe(1);
     const list = await svc.list(mate, 20);
@@ -335,8 +378,8 @@ describe('멘션을 만든 사람 — `mentionedBy` (P8)', () => {
   });
 
   it('**만든 사람을 모르면 비운다** — 알림은 가고, 목록에서 사라지지 않는다 (FR-901)', async () => {
-    const { mate, typist, sp, pid } = await setup();
-    const r = await svc.notifyMentions({ doc: body('@mate 확인'), pageId: pid, spaceId: sp.id, actorId: typist.id, mentionedBy: by({ mate: [null] }) });
+    const { mate, typist, pid } = await setup();
+    const r = await svc.notifyMentions({ doc: body('@mate 확인'), pageId: pid, actorId: typist.id, mentionedBy: by({ mate: [null] }) });
 
     expect(r.count).toBe(1);
     const [row] = await db.select().from(notifications).where(eq(notifications.userId, mate.id));
@@ -349,37 +392,37 @@ describe('멘션을 만든 사람 — `mentionedBy` (P8)', () => {
   });
 
   it('**표에서 그 이름을 못 찾으면 모름이다** — 저장한 사람으로 대신하지 않는다', async () => {
-    const { mate, typist, sp, pid } = await setup();
-    await svc.notifyMentions({ doc: body('@mate 확인'), pageId: pid, spaceId: sp.id, actorId: typist.id, mentionedBy: by({}) });
+    const { mate, typist, pid } = await setup();
+    await svc.notifyMentions({ doc: body('@mate 확인'), pageId: pid, actorId: typist.id, mentionedBy: by({}) });
     const [row] = await db.select().from(notifications).where(eq(notifications.userId, mate.id));
     expect(row.actorId).toBeNull();
   });
 
   it('**스스로를 부른 것이 확실하면** 알림을 만들지 않는다 (FR-902)', async () => {
-    const { mate, typist, sp, pid } = await setup();
-    const r = await svc.notifyMentions({ doc: body('@mate 메모'), pageId: pid, spaceId: sp.id, actorId: typist.id, mentionedBy: by({ mate: [mate.id] }) });
+    const { mate, typist, pid } = await setup();
+    const r = await svc.notifyMentions({ doc: body('@mate 메모'), pageId: pid, actorId: typist.id, mentionedBy: by({ mate: [mate.id] }) });
     expect(r.count).toBe(0);
   });
 
   it('**저장한 사람이 불린 사람이어도 만든 사람이 남이면 알림이 간다** — Phase 7 전에는 여기서 사라졌다', async () => {
-    const { owner, mate, sp, pid } = await setup();
-    const r = await svc.notifyMentions({ doc: body('@mate 확인'), pageId: pid, spaceId: sp.id, actorId: mate.id, mentionedBy: by({ mate: [owner.id] }) });
+    const { owner, mate, pid } = await setup();
+    const r = await svc.notifyMentions({ doc: body('@mate 확인'), pageId: pid, actorId: mate.id, mentionedBy: by({ mate: [owner.id] }) });
     expect(r.count).toBe(1);
     expect((await svc.list(mate, 20))[0].actorName).toBe('owner');
   });
 
   it('**스스로 부른 곳이 앞에 있어도 남이 부른 곳이 있으면 알림이 간다** (P8 코드 리뷰 2)', async () => {
-    const { mate, typist, sp, pid } = await setup();
+    const { mate, typist, pid } = await setup();
     // mate가 앞에서 `@mate`를 스스로 적고, typist가 뒤에서 `@mate`를 불렀다
-    const r = await svc.notifyMentions({ doc: body('@mate @mate'), pageId: pid, spaceId: sp.id, actorId: mate.id, mentionedBy: by({ mate: [mate.id, typist.id] }) });
+    const r = await svc.notifyMentions({ doc: body('@mate @mate'), pageId: pid, actorId: mate.id, mentionedBy: by({ mate: [mate.id, typist.id] }) });
     expect(r.count).toBe(1);
     expect((await svc.list(mate, 20))[0].actorName).toBe('typist');
     expect(r.recipients[0]).toMatchObject({ calledBy: 'typist', calledById: typist.id });
   });
 
   it('REST 경로(`mentionedBy` 없음)는 그대로 요청한 사람이 부른 사람이고, 메일 이름은 호출부가 준다', async () => {
-    const { owner, mate, sp, pid } = await setup();
-    const r = await svc.notifyMentions({ doc: body('@mate 확인'), pageId: pid, spaceId: sp.id, actorId: owner.id });
+    const { owner, mate, pid } = await setup();
+    const r = await svc.notifyMentions({ doc: body('@mate 확인'), pageId: pid, actorId: owner.id });
     expect((await svc.list(mate, 20))[0].actorName).toBe('owner');
     expect(r.recipients[0].calledBy).toBeNull();
   });

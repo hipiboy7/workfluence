@@ -12,13 +12,16 @@ import { AuditService } from '../../audit/audit.service';
 import { isLogLine, type LogLine } from '../../common/log-line';
 import { RevocationBus } from '../../common/revocation.bus';
 import { loadEnv, type AppEnvToken } from '../../config/config.module';
-import { InAppChannel, NotificationsService } from '../../notifications/notifications.service';
 import { SettingsService } from '../../settings/settings.service';
 import { PageAccessService } from '../page-access.service';
+import { PageRestrictionService } from '../page-restriction.service';
+import { PageRestrictionUseCases } from '../page-restriction.usecases';
+import type { SessionUser } from '../../auth/auth.guard';
 import { SpacesService } from '../../spaces/spaces.service';
 import { UsersService } from '../../users/users.service';
 import { NO_IMAGES } from '../../test/images';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../../test/db';
+import { testNotifications } from '../../test/notifications';
 import { PagesController } from '../pages.module';
 import { PageUseCases } from '../pages.usecases';
 import { PagesService } from '../pages.service';
@@ -159,7 +162,7 @@ beforeEach(async () => {
   sid = await mkSession(userId);
 
   const spaces = new SpacesService(db);
-  const notifications = new NotificationsService(db, new InAppChannel());
+  const notifications = testNotifications(db);
   const pagesSvc = new PagesService(db, spaces, new PageAccessService(db, spaces), notifications);
   const users = new UsersService(db, new SettingsService(db, env), new RevocationBus());
   bus = new RevocationBus();
@@ -409,6 +412,133 @@ describe('살아 있는 연결의 권한 (P7 FR-800·805)', () => {
   });
 });
 
+describe('페이지의 제한이 바뀌면 그 자리에서 다시 본다 (P23 D.4-6, FR-2605)', () => {
+  const usual = { recheck: 0 };
+  let ownerId = '';
+  let mateId = '';
+  let teamPageId = '';
+  const settled = () => (gw as unknown as { drain(): Promise<void> }).drain();
+  const member = async (username: string) =>
+    (await db.execute<{ id: string }>(sql`INSERT INTO users (username, display_name, role, status, password_hash) VALUES (${username}, ${username}, 'member', 'active', ${HASH}) RETURNING id`)).rows[0].id;
+  const join = async (uid: string, id = teamPageId) => {
+    const room = await inner.room(id, 1);
+    const socket = fakeSocket();
+    inner.join(id, room, socket, { id: uid, role: 'member' }, 'tester', await mkSession(uid), spaceId);
+    return socket;
+  };
+  /** 화면이 부르는 길 그대로 건다 — 커밋 뒤에 버스를 울린다 */
+  const restriction = (id: string, level: 'none' | 'edit' | 'view') => {
+    const access = new PageAccessService(db, new SpacesService(db));
+    const uc = new PageRestrictionUseCases(new PageRestrictionService(db, access), access, new AuditService(db), bus, db);
+    return uc.set(id, { level, people: [] }, { id: ownerId, role: 'member' } as SessionUser, { ip: null });
+  };
+
+  beforeEach(async () => {
+    // **주기는 5분으로 둔다** — 곧바로 끊기는 것이 주기 덕이 아님을 본다
+    await gw.onModuleDestroy();
+    usual.recheck = env.WF_COLLAB_RECHECK_MS;
+    env = { ...env, WF_COLLAB_RECHECK_MS: 300_000 };
+    gw = build();
+    gw.onModuleInit();
+    inner = gw as unknown as Internals;
+    ownerId = await member('team-owner');
+    mateId = await member('team-mate');
+    const spaces = new SpacesService(db);
+    const owner = { id: ownerId, role: 'member' as const };
+    const sp = await spaces.create({ name: '팀', kind: 'team', categoryId: null, description: '' }, owner);
+    spaceId = sp.id;
+    await spaces.addMember(sp.id, { username: 'team-mate', role: 'editor' }, owner);
+    const pagesSvc = new PagesService(db, spaces, new PageAccessService(db, spaces), testNotifications(db));
+    const mk = (title: string, parentId: string | null) => db.transaction((tx) => pagesSvc.create({ spaceId, parentId, title, content: doc('처음') }, owner, tx));
+    parentPageId = (await mk('상위', null)).id;
+    teamPageId = (await mk('하위', parentPageId)).id;
+  });
+  let parentPageId = '';
+  afterEach(() => {
+    env = { ...env, WF_COLLAB_RECHECK_MS: usual.recheck };
+  });
+
+  it('**보기 제한을 걸면 하위를 편집하던 사람까지 끊긴다** — 고칠 수 있는 사람의 연결은 그대로다. 남긴 글은 방이 저장한다 (D.4-7)', async () => {
+    const mate = await join(mateId);
+    const mine = await join(ownerId);
+    const parent = await join(mateId, parentPageId);
+    const room = await inner.room(teamPageId, 1);
+    mate.emit('message', editUpdate(room.doc, '끊기기 전에 쓴 글'));
+    await restriction(parentPageId, 'view');
+    await settled();
+    expect([mate.closed?.code, parent.closed?.code, mine.closed]).toEqual([1008, 1008, null]);
+    mate.emit('message', editUpdate(room.doc, '끊긴 뒤'));
+    await gw.flush(teamPageId);
+    const saved = await db.execute<{ t: string; by: string }>(sql`SELECT search_text AS t, updated_by AS by FROM pages WHERE id = ${teamPageId}`);
+    expect(saved.rows[0].t).toContain('끊기기 전에 쓴 글');
+    expect(saved.rows[0].t).not.toContain('끊긴 뒤');
+    expect(saved.rows[0].by).toBe(mateId);
+  });
+
+  it('**편집 제한은 그 페이지의 연결만 끊는다** — 하위는 물려받지 않는다. 같은 제한을 다시 걸면 아무 일도 없다', async () => {
+    const parent = await join(mateId, parentPageId);
+    const child = await join(mateId);
+    await restriction(parentPageId, 'edit');
+    await settled();
+    expect([parent.closed?.code, child.closed]).toEqual([1008, null]);
+  });
+
+  it('**곧바로 본 판정이 DB 오류로 실패하면 끊지 않고 다음 쓸기가 다시 본다** — 주기까지 미루지 않는다', async () => {
+    const mate = await join(mateId);
+    const access = (gw as unknown as { access: PageAccessService }).access;
+    const find = vi.spyOn(access, 'find').mockRejectedValueOnce(new Error('연결이 끊겼다'));
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      await restriction(parentPageId, 'view');
+      await settled();
+      expect(mate.closed).toBeNull();
+      expect(eventLines(warn).map((l) => l.event)).toContain('collab.recheck_failed');
+      await inner.sweep();
+      expect(mate.closed?.code).toBe(1008);
+    } finally {
+      find.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  it('**붙는 중에 제한이 걸리면 붙자마자 다시 본다** — 그 알림은 아직 없던 연결을 보지 못했다', async () => {
+    const socket = fakeSocket();
+    let connected!: (ws: unknown) => void;
+    const inside = gw as unknown as { wss: unknown; upgrade(req: unknown, socket: unknown, head: Buffer): Promise<void> };
+    inside.wss = { handleUpgrade: (_q: unknown, _s: unknown, _h: unknown, cb: (ws: unknown) => void) => (connected = cb), close: () => undefined };
+    const cookie = `${SESSION_COOKIE}=${encodeURIComponent(`s:${sign(await mkSession(mateId), env.WF_SESSION_SECRET)}`)}`;
+    await inside.upgrade(
+      { url: `/api/ws/pages/${teamPageId}?${COLLAB_SCHEMA_PARAM}=${DOCUMENT_SCHEMA_VERSION}`, headers: { host: 'wiki.example.internal', origin: 'https://wiki.example.internal', cookie }, socket: {} },
+      { on: () => undefined, once: () => undefined, write: () => undefined, destroy: () => undefined },
+      Buffer.alloc(0),
+    );
+    await restriction(teamPageId, 'view');
+    connected(socket);
+    await settled();
+    expect(socket.closed?.code).toBe(1008);
+  });
+
+  it('**보기 제한에 걸린 사람은 붙지 못한다** — 없는 페이지와 같은 거절이다 (FR-2602)', async () => {
+    await restriction(parentPageId, 'view');
+    const handleUpgrade = vi.fn();
+    const inside = gw as unknown as { wss: unknown; upgrade(req: unknown, socket: unknown, head: Buffer): Promise<void> };
+    inside.wss = { handleUpgrade, close: () => undefined };
+    const connect = async (id: string, uid: string): Promise<string> => {
+      const written: string[] = [];
+      const cookie = `${SESSION_COOKIE}=${encodeURIComponent(`s:${sign(await mkSession(uid), env.WF_SESSION_SECRET)}`)}`;
+      await inside.upgrade(
+        { url: `/api/ws/pages/${id}?${COLLAB_SCHEMA_PARAM}=${DOCUMENT_SCHEMA_VERSION}`, headers: { host: 'wiki.example.internal', origin: 'https://wiki.example.internal', cookie }, socket: {} },
+        { on: () => undefined, once: () => undefined, write: (t: string) => written.push(t), destroy: () => written.push('닫음') },
+        Buffer.alloc(0),
+      );
+      return written.join('');
+    };
+    expect(await connect(teamPageId, mateId)).toBe(await connect(randomUUID(), mateId));
+    expect(handleUpgrade).not.toHaveBeenCalled();
+    expect(await connect(teamPageId, ownerId)).toBe('');
+  });
+});
+
 describe('하트비트 (P7 FR-801)', () => {
   it('첫 주기에는 ping만 보낸다', async () => {
     // **`await`를 빠뜨리면 이 테스트는 아무것도 확인하지 않는다.** `attach`가 DB에서
@@ -603,8 +733,8 @@ describe('실시간 편집의 결함 셋 (P13 C.7, FR-1460~1462)', () => {
   describe('컨트롤러의 답과 감사', () => {
     const ctrl = () =>
       (() => {
-        const pagesSvc = new PagesService(db, new SpacesService(db), new PageAccessService(db, new SpacesService(db)), new NotificationsService(db, new InAppChannel()));
-        return new PagesController(pagesSvc, new PageUseCases(pagesSvc, new AuditService(db), gw, {} as never, new PageAccessService(db, new SpacesService(db)), db, NO_IMAGES));
+        const pagesSvc = new PagesService(db, new SpacesService(db), new PageAccessService(db, new SpacesService(db)), testNotifications(db));
+        return new PagesController(pagesSvc, new PageUseCases(pagesSvc, new AuditService(db), gw, {} as never, new PageAccessService(db, new SpacesService(db)), db, NO_IMAGES, bus));
       })();
     const me = () => ({ id: otherId, role: 'admin' }) as never;
     const audits = async (action: string) =>

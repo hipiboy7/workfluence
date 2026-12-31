@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { DOCUMENT_SCHEMA_VERSION, PAGE_POSITION_GAP, PAGE_TREE_MAX_DEPTH, createPageDto, documentSchemaVersion, movePageDto, spaceListQueryDto, type DocNode, type Principal } from '@workfluence/shared';
 import { eq, inArray, sql } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
+import { RevocationBus } from '../common/revocation.bus';
 import { UuidPipe } from '../common/uuid.pipe';
 import { auditEvents, pageVersions, pages, spaceCategories, spaces, users } from '../db/schema';
 import { PagesController } from '../pages/pages.module';
@@ -12,8 +13,8 @@ import { PageUseCases } from '../pages/pages.usecases';
 import { PageAccessService } from '../pages/page-access.service';
 import { PagesService } from '../pages/pages.service';
 import { lockTree } from '../pages/tree-lock';
-import { InAppChannel, NotificationsService } from '../notifications/notifications.service';
 import { TEST_POOL_MAX, closeTestDb, openTestDb, resetTables, waitForLockWaiters, type TestDb } from '../test/db';
+import { testNotifications } from '../test/notifications';
 import { CategoryUseCases } from './categories.usecases';
 import { SpacesController } from './spaces.module';
 import { SpaceUseCases } from './spaces.usecases';
@@ -76,7 +77,7 @@ async function user(username: string, role: 'root' | 'admin' | 'member' = 'membe
 beforeAll(async () => {
   ({ db } = await openTestDb());
   spacesSvc = new SpacesService(db);
-  pagesSvc = new PagesService(db, spacesSvc, new PageAccessService(db, spacesSvc), new NotificationsService(db, new InAppChannel()));
+  pagesSvc = new PagesService(db, spacesSvc, new PageAccessService(db, spacesSvc), testNotifications(db));
 });
 afterAll(closeTestDb);
 beforeEach(() => resetTables(db));
@@ -575,7 +576,7 @@ describe('페이지 트리 (FR-326~330)', () => {
     const { owner, mk } = await setup();
     const a = await mk('A', null);
     const b = await mk('B', null);
-    const ctrl = new PagesController(pagesSvc, new PageUseCases(pagesSvc, new AuditService(db), {} as never, {} as never, new PageAccessService(db, spacesSvc), db, NO_IMAGES));
+    const ctrl = new PagesController(pagesSvc, new PageUseCases(pagesSvc, new AuditService(db), {} as never, {} as never, new PageAccessService(db, spacesSvc), db, NO_IMAGES, new RevocationBus()));
     await ctrl.move(b.id, { parentId: a.id, position: 99 }, owner as never, { ip: '127.0.0.1' } as never);
     const rows = await db.execute<{ detail: unknown }>(sql`SELECT detail FROM audit_events WHERE action = 'page.move' AND target_id = ${b.id}`);
     expect(rows.rows[0].detail).toEqual({ from: { parentId: null, position: PAGE_POSITION_GAP }, to: { parentId: a.id, position: 0, index: 0 } });
@@ -1055,7 +1056,7 @@ describe('관리자가 건 중지 동안 Crew는 관리자만 바꾼다 (P16, �
     await spacesSvc.changeMemberRole(s.id, mate.id, 'editor', owner);
     // 주인이 스스로 건 중지 — 주인이 바꾼다
     await spacesSvc.changeStatus(s.id, 'suspended', owner);
-    await expect(spacesSvc.removeMember(s.id, mate.id, owner)).resolves.toBeUndefined();
+    await expect(spacesSvc.removeMember(s.id, mate.id, owner)).resolves.toEqual({ restrictedPages: [] });
     expect((await spacesSvc.members(s.id, owner)).map((m) => m.username)).toEqual(['owner']);
   });
 
@@ -1084,7 +1085,7 @@ describe('Crew 쓰기도 판정한 상태에서만 (P16 A.1-5, 병합 전 검토
     return { owner, admin, mate, s };
   }
 
-  type Act = (spaceId: string, owner: Principal, mateId: string, tx: Tx) => Promise<void>;
+  type Act = (spaceId: string, owner: Principal, mateId: string, tx: Tx) => Promise<unknown>;
   const acts: [string, Act][] = [
     ['넣기', (spaceId, owner, _mateId, tx) => spacesSvc.addMember(spaceId, { username: 'newbie', role: 'viewer' }, owner, tx)],
     ['자리 바꾸기', (spaceId, owner, mateId, tx) => spacesSvc.changeMemberRole(spaceId, mateId, 'viewer', owner, tx)],

@@ -6,8 +6,8 @@ import type { SessionUser } from '../auth/auth.guard';
 import { pages, spaces } from '../db/schema';
 import { SpacesService } from '../spaces/spaces.service';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../test/db';
-import { person, teamPage } from '../test/people';
-import { PageAccessService } from './page-access.service';
+import { barePage, person, restrict, teamPage } from '../test/people';
+import { EDIT_RESTRICTED, PageAccessService } from './page-access.service';
 
 /** 페이지를 다루는 길의 창구 (P23_설계서_Restrict D.1). B등급 — 실제 PostgreSQL */
 
@@ -84,5 +84,95 @@ describe('PageAccessService', () => {
     const broken = new PageAccessService(db, { context: () => Promise.reject(new Error('연결이 끊겼다')) } as unknown as SpacesService);
     await expect(broken.find(pageId, owner)).rejects.toThrow('연결이 끊겼다');
     await expect(broken.find(pageId, owner)).rejects.not.toBeInstanceOf(NotFoundException);
+  });
+});
+
+describe('제한의 사슬 (P23 C.2 · D.1)', () => {
+  let admin: SessionUser;
+  let child: string;
+  let grandchild: string;
+  beforeEach(async () => {
+    admin = await person(db, 'admin', 'admin');
+    child = await barePage(db, spaceId, owner, '하위', pageId);
+    grandchild = await barePage(db, spaceId, owner, '하위의 하위', child);
+  });
+  const reads = async (id: string, who: SessionUser) => (await svc.find(id, who)) !== null;
+
+  it('**보기 제한은 하위 모두에 먹고, 하위가 따로 걸면 둘 다 통과한 사람만 본다** — 주인과 관리자는 지나간다 (FR-2601)', async () => {
+    const mate = await person(db, 'mate');
+    await spacesSvc.addMember(spaceId, { username: 'mate', role: 'editor' }, owner);
+    await restrict(db, pageId, 'view', owner, { edit: [editor], view: [mate] });
+    for (const id of [pageId, child, grandchild]) {
+      expect([await reads(id, editor), await reads(id, mate), await reads(id, viewer), await reads(id, owner), await reads(id, admin)]).toEqual([true, true, false, true, true]);
+    }
+    // 하위는 상위의 "보기만"을 물려받지 않는다 — 편집은 그 페이지의 것이다
+    expect((await svc.context(child, mate)).access.canWrite).toBe(true);
+    await restrict(db, child, 'view', owner, { edit: [mate] });
+    expect([await reads(grandchild, editor), await reads(grandchild, mate), await reads(pageId, editor)]).toEqual([false, true, true]);
+    // 상위의 목록에 없으면 하위의 목록에 있어도 못 본다
+    await restrict(db, child, 'view', owner, { edit: [viewer] });
+    expect(await reads(child, viewer)).toBe(false);
+  });
+
+  it('사슬은 자기부터 뿌리까지이고 나의 줄을 싣는다', async () => {
+    await restrict(db, pageId, 'view', owner, { view: [editor] });
+    await restrict(db, child, 'edit', owner, { edit: [editor] });
+    expect((await svc.context(grandchild, editor)).chain).toEqual([
+      { id: grandchild, title: '하위의 하위', restriction: 'none', mine: null },
+      { id: child, title: '하위', restriction: 'edit', mine: 'edit' },
+      { id: pageId, title: 'T', restriction: 'view', mine: 'view' },
+    ]);
+  });
+
+  it('**편집 제한된 페이지는 목록 밖의 사람이 까닭을 듣는다** — 읽기와 댓글은 되고 하위는 그대로다 (FR-2606)', async () => {
+    await restrict(db, pageId, 'edit', owner, { edit: [owner] });
+    expect(await messageOf(svc.assertWrite(pageId, editor))).toBe(`ForbiddenException: ${EDIT_RESTRICTED}`);
+    await expect(svc.assertComment(pageId, editor)).resolves.toMatchObject({ page: { id: pageId } });
+    await expect(svc.assertWrite(child, editor)).resolves.toMatchObject({ page: { id: child } });
+    // 공간에 쓸 수 없는 사람에게는 공간의 말이다 — 제한을 풀어도 고치지 못한다
+    expect(await messageOf(svc.assertWrite(pageId, viewer))).toBe('ForbiddenException: 이 스페이스에 쓸 권한이 없다');
+  });
+
+  it('**휴지통의 판정은 지운 상위까지 따라간다** — 부모와 함께 지운 하위가 드러나지 않는다 (D.4-2)', async () => {
+    await restrict(db, pageId, 'view', owner, { edit: [owner] });
+    await db.update(pages).set({ deletedAt: new Date() });
+    expect(await svc.find(grandchild, editor, db, 'trashed')).toBeNull();
+    expect(await svc.find(grandchild, owner, db, 'trashed')).not.toBeNull();
+  });
+
+  it('트리의 깊이 한도보다 깊은 사슬도 끝까지 본다 — 지운 가지는 상위가 옮겨져 한도보다 깊을 수 있다. 고리가 있어도 멈춘다', async () => {
+    let id = grandchild;
+    for (let i = 0; i < 25; i++) id = await barePage(db, spaceId, owner, `깊은 ${i}`, id);
+    await restrict(db, pageId, 'view', owner, { edit: [owner] });
+    expect(await reads(id, editor)).toBe(false);
+    await db.update(pages).set({ parentId: grandchild }).where(eq(pages.id, pageId));
+    expect(await reads(grandchild, editor)).toBe(false);
+    expect((await svc.context(grandchild, owner)).chain).toHaveLength(3);
+  });
+
+  it('여럿을 한 번에 물어도 하나씩 물은 것과 같다 — 멘션 받는 사람과 알림 제목', async () => {
+    const everyone = [owner, editor, viewer, outsider, admin];
+    await restrict(db, child, 'view', owner, { view: [viewer] });
+    const one = async (id: string) => {
+      const out: string[] = [];
+      for (const u of everyone) if (await reads(id, u)) out.push(u.username);
+      return out;
+    };
+    for (const id of [pageId, child, grandchild]) {
+      const among = await svc.readersAmong(id, everyone);
+      expect(everyone.filter((u) => among.has(u.id)).map((u) => u.username)).toEqual(await one(id));
+    }
+    expect(await one(grandchild)).toEqual(['owner', 'viewer', 'admin']);
+    for (const u of everyone) {
+      const ids = await svc.readableAmong([pageId, child, grandchild, pageId], u);
+      expect([...ids].sort()).toEqual((await Promise.all([pageId, child, grandchild].map(async (id) => ((await reads(id, u)) ? id : null)))).filter((x) => x !== null).sort());
+    }
+    // 물을 것이 없거나 페이지가 없으면 비어 있다
+    expect((await svc.readableAmong([], owner)).size).toBe(0);
+    expect((await svc.readersAmong(randomUUID(), everyone)).size).toBe(0);
+    expect((await svc.readersAmong(pageId, [])).size).toBe(0);
+    await db.update(spaces).set({ deletedAt: new Date() });
+    expect((await svc.readersAmong(pageId, everyone)).size).toBe(0);
+    expect((await svc.readableAmong([pageId], owner)).size).toBe(0);
   });
 });

@@ -1,5 +1,6 @@
-import { NotFoundException, RequestMethod } from '@nestjs/common';
+import { HttpException, RequestMethod } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
+import { RevocationBus } from '../common/revocation.bus';
 import { DOCUMENT_SCHEMA_VERSION, v1PageQuery, type AppEnv, type DocNode } from '@workfluence/shared';
 import { eq } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
@@ -23,19 +24,22 @@ import { pages } from '../db/schema';
 import { LabelsController } from '../labels/labels.module';
 import { LabelsService } from '../labels/labels.service';
 import { LabelUseCases } from '../labels/labels.usecases';
-import { InAppChannel, NotificationsService } from '../notifications/notifications.service';
 import { SettingsService } from '../settings/settings.service';
 import { SpacesService } from '../spaces/spaces.service';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../test/db';
+import { testNotifications } from '../test/notifications';
 import { NO_IMAGES } from '../test/images';
-import { person, userLookup } from '../test/people';
+import { person, restrict, userLookup } from '../test/people';
 import { TrashController } from '../trash/trash.module';
 import { TrashService } from '../trash/trash.service';
 import { TrashUseCases } from '../trash/trash.usecases';
 import { V1AttachmentsController, V1CommentsController, V1LabelsController } from '../v1/v1-content.controller';
 import { V1TrashController } from '../v1/v1-misc.controller';
 import { V1PagesController } from '../v1/v1-pages.controller';
-import { PageAccessService } from './page-access.service';
+import { EDIT_RESTRICTED, PageAccessService } from './page-access.service';
+import { PageRestrictionController } from './page-restriction.controller';
+import { PageRestrictionService } from './page-restriction.service';
+import { PageRestrictionUseCases } from './page-restriction.usecases';
 import { PagesController } from './pages.module';
 import { PagesService } from './pages.service';
 import { PageUseCases } from './pages.usecases';
@@ -44,7 +48,8 @@ import { PageUseCases } from './pages.usecases';
  * **볼 수 없는 페이지와 없는 페이지의 응답이 모든 경로에서 같다** (P23_설계서_Restrict FR-2602 · 보류 34). B등급 — 실제 PostgreSQL.
  * ① 실제 컨트롤러의 경로 목록과 아래 표를 견준다 — 페이지 id를 받는 새 경로가 표에 없으면 실패한다.
  * ② 표의 경로마다 **그 경로의 실제 처리기**를 불러 볼 수 없는 페이지·지운 페이지·없던 페이지의 상태와 문구가 같은지 본다 — 첨부·댓글의 id로
- *    부르는 길은 없던 첨부·댓글과 견준다.
+ *    부르는 길은 없던 첨부·댓글과 견준다. **같은 Crew인데 보기 제한에 걸린 사람**도 공간 밖의 사람과 같은 답을 받는다.
+ * ③ 편집 제한에 걸린 사람은 쓰는 경로마다 403과 까닭을, 읽기와 댓글은 그대로 받는다 (FR-2606).
  *
  * 경로에 드러나지 않고 본문으로 페이지 id를 받는 것(만들기의 부모)은 목록으로 찾지 못한다 — 표에 손으로 적었다. 실시간 편집의 접속은 컨트롤러가
  * 아니라 `collab.gateway.integration.spec.ts`가 본다.
@@ -129,6 +134,8 @@ const ROWS: Row[] = [
   { route: 'GET /api/pages/:id/versions/:a/diff/:b', args: (x, me) => [x.page, 1, 1, me] },
   { route: 'GET /api/pages/:id/export', args: (x, me, res) => [x.page, undefined, me, req, res] },
   { route: 'POST /api/pages/:id/versions/:no/restore', args: (x, me) => [x.page, 1, me, req] },
+  { route: 'GET /api/pages/:id/restriction', args: (x, me) => [x.page, me] },
+  { route: 'PUT /api/pages/:id/restriction', args: (x, me) => [x.page, { level: 'edit', people: [] }, me, req] },
   { route: 'GET /api/pages/:pageId/attachments', args: (x, me) => [x.page, me] },
   { route: 'POST /api/pages/:pageId/attachments', args: (x, me) => [x.page, file(), me, req] },
   { route: 'GET /api/attachments/:id', child: 'attachment', args: (x, me, res) => [x.attachment, me, req, res] },
@@ -200,7 +207,7 @@ beforeAll(async () => {
   const audit = new AuditService(db);
   spaces = new SpacesService(db);
   const access = new PageAccessService(db, spaces);
-  const notif = new NotificationsService(db, new InAppChannel());
+  const notif = testNotifications(db);
   const mail = { notify: async () => undefined } as never;
   const collab = { setTitle: async () => true, flush: async () => ({ saved: false, reason: '방이 없다' }) } as never;
   pagesSvc = new PagesService(db, spaces, access, notif);
@@ -208,7 +215,9 @@ beforeAll(async () => {
   commentsSvc = new CommentsService(db, access, notif);
   labelsSvc = new LabelsService(db, access);
   const trashSvc = new TrashService(db, access);
-  const uc = new PageUseCases(pagesSvc, audit, collab, mail, access, db, NO_IMAGES);
+  const bus = new RevocationBus();
+  const uc = new PageUseCases(pagesSvc, audit, collab, mail, access, db, NO_IMAGES, bus);
+  const restrictionSvc = new PageRestrictionService(db, access);
   const commentUc = new CommentUseCases(commentsSvc, audit, mail, db);
   const labelUc = new LabelUseCases(labelsSvc, audit, db);
   const attUc = new AttachmentUseCases(attSvc, audit, db);
@@ -217,6 +226,7 @@ beforeAll(async () => {
   instances = Object.fromEntries(
     [
       new PagesController(pagesSvc, uc),
+      new PageRestrictionController(restrictionSvc, new PageRestrictionUseCases(restrictionSvc, access, audit, bus, db)),
       new AttachmentsController(attSvc, attUc),
       new CommentsController(commentsSvc, commentUc),
       new LabelsController(labelsSvc, labelUc),
@@ -247,7 +257,7 @@ async function call(row: Row, x: Ids, me: SessionUser): Promise<'ok' | { status:
     await (instances[r.cls] as Record<string, (...a: unknown[]) => unknown>)[r.handler](...row.args(x, me, fakeRes()));
     return 'ok';
   } catch (e) {
-    if (e instanceof NotFoundException) return { status: e.getStatus(), body: e.getResponse() };
+    if (e instanceof HttpException) return { status: e.getStatus(), body: e.getResponse() };
     throw e;
   }
 }
@@ -255,6 +265,7 @@ async function call(row: Row, x: Ids, me: SessionUser): Promise<'ok' | { status:
 describe('볼 수 없는 페이지 = 없는 페이지 (FR-2602)', () => {
   let owner: SessionUser;
   let outsider: SessionUser;
+  let mate: SessionUser;
   let theirs: Ids;
   let mine: Pick<Ids, 'space' | 'own'>;
 
@@ -266,7 +277,9 @@ describe('볼 수 없는 페이지 = 없는 페이지 (FR-2602)', () => {
     await resetTables(db);
     owner = await person(db, 'owner');
     outsider = await person(db, 'outsider');
+    mate = await person(db, 'mate');
     const space = await team(owner, '남의 팀');
+    await spaces.addMember(space, { username: 'mate', role: 'editor' }, owner);
     const page = await mk(space, '볼 수 없는 글', owner);
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
     theirs = {
@@ -289,6 +302,11 @@ describe('볼 수 없는 페이지 = 없는 페이지 (FR-2602)', () => {
     const hidden = await call(row, { ...theirs, ...mine }, outsider);
     expect(hidden).toEqual({ status: 404, body: { statusCode: 404, error: 'Not Found', message } });
 
+    // 같은 Crew여도 보기 제한에 걸리면 같은 답이다 — 공간을 읽는다고 "있다"는 것을 알려 주지 않는다
+    await restrict(db, theirs.page, 'view', owner, { edit: [owner] });
+    expect(await call(row, theirs, mate)).toEqual(hidden);
+    await restrict(db, theirs.page, 'none', owner);
+
     // 지운 것(되살리기면 지우지 않은 것) — 볼 수 있던 주인에게도 같은 말이다
     await trash(theirs.page, !inTrash);
     expect(await call(row, theirs, owner)).toEqual(hidden);
@@ -298,5 +316,15 @@ describe('볼 수 없는 페이지 = 없는 페이지 (FR-2602)', () => {
     // 표가 다른 까닭으로 404를 받은 것이 아니다 — 볼 수 있는 사람에게는 된다
     await trash(theirs.page, inTrash);
     expect(await call(row, theirs, owner)).toBe('ok');
+  });
+
+  /** 편집 제한이 막지 않는 쓰기 — 댓글(쟁점 5)과, 그 페이지 **아래에** 두는 것(A.1-7) */
+  const passesEdit = (r: Row): boolean => r.route.startsWith('GET') || r.route.includes('comments') || r.as === '부모';
+
+  it.each(ROWS.map((r) => [`${r.as ? `${r.route} (${r.as})` : r.route} — ${passesEdit(r) ? '된다' : '403과 까닭'}`, r] as const))('**편집 제한에 걸린 사람** (FR-2606) %s', async (_name, row) => {
+    const mine = { ...theirs, comment: (await commentsSvc.create(theirs.page, { body: doc, parentId: null }, mate)).id };
+    await restrict(db, theirs.page, 'edit', owner, { edit: [owner] });
+    if (row.message === TRASH) await trash(theirs.page);
+    expect(await call(row, mine, mate)).toEqual(passesEdit(row) ? 'ok' : { status: 403, body: { statusCode: 403, error: 'Forbidden', message: EDIT_RESTRICTED } });
   });
 });

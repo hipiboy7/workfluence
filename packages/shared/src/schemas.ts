@@ -10,6 +10,8 @@ import {
   LIST_PAGE_LIMIT,
   LIST_SEARCH_MAX,
   LLM_LIMITS,
+  PAGE_RESTRICTIONS,
+  PAGE_RESTRICTION_PEOPLE_MAX,
   REQUEST_ID_PATTERN,
   ROLES,
   SPACE_KINDS,
@@ -20,11 +22,12 @@ import {
   USER_LIST_PAGE,
   USER_STATUSES,
   type NotificationKind,
+  type PageRestriction,
 } from './constants';
 import { normalizeScopes } from './api-token';
 import { validateDocument, type DocNode } from './document';
 import { normalizeLlmBaseUrl, type LlmStreamStatus } from './llm';
-import { DELEGABLE_ACTIONS, type CategoryAccess, type DelegableAction, type SpaceAccess } from './permissions';
+import { DELEGABLE_ACTIONS, type CategoryAccess, type DelegableAction, type PageAccess, type SpaceAccess } from './permissions';
 import { POLICY_FLOOR } from './policy';
 
 /** API 요청·응답 계약. 서버(zod 파이프)와 클라이언트(타입)가 같은 정의를 쓴다. */
@@ -249,6 +252,22 @@ export const movePageDto = z.object({
 });
 export type MovePageDto = z.infer<typeof movePageDto>;
 
+/**
+ * 페이지 제한을 걸고 바꾸고 푼다 (P23_설계서_Restrict D.2). `none`이면 목록을 보지 않고, `edit`이면 `canEdit`과 무관하게 모두 고칠 사람이다
+ * (`restrictionToStore`). 같은 사람을 두 번 적으면 어느 줄이 뜻인지 모르므로 받지 않는다
+ */
+export const pageRestrictionDto = z
+  .object({
+    level: z.enum(PAGE_RESTRICTIONS),
+    people: z
+      .array(z.object({ userId: idSchema, canEdit: z.boolean() }).strict())
+      .max(PAGE_RESTRICTION_PEOPLE_MAX)
+      .refine((a) => new Set(a.map((p) => p.userId)).size === a.length, '같은 사람을 두 번 적었다')
+      .default([]),
+  })
+  .strict();
+export type PageRestrictionDto = z.infer<typeof pageRestrictionDto>;
+
 /** 댓글 (P3_설계서_Content 5절, FR-420·421). 본문은 페이지와 같은 문서 검증을 쓴다 */
 export const createCommentDto = z.object({
   parentId: idSchema.nullable().optional(),
@@ -442,12 +461,26 @@ export type PageSummary = {
   position: number;
   currentVersionNo: number;
   updatedAt: string;
+  /** 이 페이지에 **직접 건** 단계. 상위에서 물려받은 보기 제한은 여기 나오지 않는다 (P23) */
+  restriction: PageRestriction;
 };
+/** 물려받는 보기 제한 — 가까운 상위부터. 그 페이지를 읽을 수 있으면 상위도 읽을 수 있으므로 제목을 싣는다 (P23 C.2) */
+export type RestrictionSource = { id: string; title: string };
 export type PageView = PageSummary & {
   content: DocNode;
   createdBy: string;
   updatedBy: string;
   createdAt: string;
+  /** 이 사람이 이 페이지에서 할 수 있는 일 — 화면이 규칙을 다시 구현하지 않게 판정 결과를 싣는다 (P23 E절) */
+  access: PageAccess;
+  inheritedFrom: RestrictionSource[];
+};
+/** 페이지의 제한 (P23 D.2). `people`은 제한을 바꿀 수 있는 사람(`canRestrict`)에게만 온다 — 아니면 `null` */
+export type PageRestrictionView = {
+  level: PageRestriction;
+  inheritedFrom: RestrictionSource[];
+  canRestrict: boolean;
+  people: { userId: string; username: string; displayName: string; canEdit: boolean }[] | null;
 };
 export type PageVersionView = {
   versionNo: number;

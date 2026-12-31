@@ -86,6 +86,9 @@ const basePage: PageView = {
   title: '회의록',
   position: 0,
   currentVersionNo: 2,
+  restriction: 'none',
+  access: { canRead: true, canWrite: true, canComment: true, canRestrict: true },
+  inheritedFrom: [],
   updatedAt: '2026-09-27T00:00:00.000Z',
   content: { type: 'doc', content: [] },
   createdBy: 'u1',
@@ -99,6 +102,7 @@ const summary = (id: string, parentId: string | null, title: string): PageSummar
   title,
   position: 0,
   currentVersionNo: 1,
+  restriction: 'none',
   updatedAt: '2026-09-27T00:00:00.000Z',
 });
 let tree: PageSummary[] = [];

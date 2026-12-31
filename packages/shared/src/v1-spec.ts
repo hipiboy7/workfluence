@@ -283,7 +283,7 @@ const exportQuery = v1ExportQuery;
 export const V1_OPERATIONS: V1Op[] = [
   // ---- 페이지 ----
   { id: 'pages.tree', method: 'get', path: '/pages', tag: 'pages', conflict: CONFLICTS.space, summary: '스페이스의 페이지 목록(트리)', description: '스페이스 하나의 페이지를 본문 없이 돌려준다. 각 항목의 `parentId`·`position`으로 트리를 그린다. 많으면 `limit`에서 잘리고 `truncated`가 true다(`total`은 전체 수) — 잘린 목록의 일부 항목은 부모가 빠져 있을 수 있다. 본문은 `GET /pages/{id}`로 읽는다. 항목마다 만든 사람·마지막으로 고친 사람(id·아이디·이름)과 만든 때가 온다. 만든 사람(`createdBy`)·마지막으로 고친 사람(`updatedBy`)을 아이디(username)나 id로 주면 그 사람의 페이지만 — 없는 사람은 404 `USER_NOT_FOUND`.', query: v1PageTreeQuery, response: v1PageTree },
-  { id: 'pages.get', method: 'get', path: '/pages/{id}', tag: 'pages', summary: '페이지 읽기', description: `페이지 하나를 본문과 함께 읽는다. 조상 경로(\`ancestors\`)와 지금 버전 번호(\`currentVersionNo\`)가 함께 온다 — 고칠 때 기준 버전으로 쓴다. 만든 사람·마지막으로 고친 사람(id·아이디·이름)도 온다. ${formatNote}`, params: pid, query: v1PageQuery, response: v1Page },
+  { id: 'pages.get', method: 'get', path: '/pages/{id}', tag: 'pages', summary: '페이지 읽기', description: `페이지 하나를 본문과 함께 읽는다. 조상 경로(\`ancestors\`)와 지금 버전 번호(\`currentVersionNo\`)가 함께 온다 — 고칠 때 기준 버전으로 쓴다. 만든 사람·마지막으로 고친 사람(id·아이디·이름)과 이 페이지에 건 제한의 단계(\`restriction\`)도 온다. 제한은 읽기만 한다 — 거는 것은 화면에서 한다. ${formatNote}`, params: pid, query: v1PageQuery, response: v1Page },
   { id: 'pages.create', method: 'post', path: '/pages', tag: 'pages', conflict: CONFLICTS.space, summary: '페이지 만들기', description: '필수는 `space`(이름이나 id)·`title`·`body`뿐이다. 부모를 안 주면 맨 위, 위치는 맨 끝에 만들고 서버가 정한 값을 응답이 말한다. 본문은 마크다운이 기본이다(`format`=json이면 문서 객체). 원시 HTML·이 위키의 첨부가 아닌 그림·허용 밖 링크는 400이다.', body: v1CreatePageDto, query: v1PageQuery, response: v1Page },
   { id: 'pages.update', method: 'patch', path: '/pages/{id}', tag: 'pages', conflict: CONFLICTS.update, summary: '페이지 고치기', description: '고칠 것(`title`·`body`)만 보낸다 — 안 보낸 것은 그대로다. 기준 버전(`baseVersionNo`)은 **꼭** 보낸다 — 페이지를 읽을 때 받은 `currentVersionNo`다. 사람이 그 페이지를 실시간으로 편집 중이면 409 `PAGE_BEING_EDITED` — 편집이 끝난 뒤 다시 시도한다. 기준 버전이 어긋나면 409 `VERSION_CONFLICT`.', params: pid, body: v1UpdatePageDto, query: v1PageQuery, response: v1Page },
   { id: 'pages.move', method: 'patch', path: '/pages/{id}/move', tag: 'pages', conflict: CONFLICTS.editing, summary: '페이지 옮기기', description: '부모(`parentId`, null이면 맨 위)만 있으면 된다. 위치를 안 주면 형제의 맨 끝이다.', params: pid, body: v1MovePageDto, response: v1MovedPage },
@@ -342,7 +342,7 @@ export const V1_OPERATIONS: V1Op[] = [
 
   // ---- 휴지통 ----
   { id: 'trash.pages', method: 'get', path: '/trash/pages', tag: 'trash', summary: '휴지통의 페이지', description: '내가 되살릴 수 있는 것만.', query: listLimitDto, response: v1Items(v1TrashPage) },
-  { id: 'trash.restorePage', method: 'post', path: '/trash/pages/{id}/restore', tag: 'trash', summary: '페이지 되살리기', description: '부모가 없어졌으면 맨 위로 되살리고 `movedToRoot`가 참이다.', params: pid, response: v1PageRestored },
+  { id: 'trash.restorePage', method: 'post', path: '/trash/pages/{id}/restore', tag: 'trash', summary: '페이지 되살리기', description: '부모가 없어졌으면 맨 위로 되살리고 `movedToRoot`가 참이다. 물려받던 보기 제한이 있었으면 그 페이지에 옮겨 적고 `restrictionCarried`가 참이다.', params: pid, response: v1PageRestored },
   { id: 'trash.spaces', method: 'get', path: '/trash/spaces', tag: 'trash', summary: '휴지통의 스페이스', description: '내가 되살릴 수 있는 것만.', query: listLimitDto, response: v1Items(v1TrashSpace) },
   { id: 'trash.restoreSpace', method: 'post', path: '/trash/spaces/{id}/restore', tag: 'trash', summary: '스페이스 되살리기', description: '**관리자만**(주인은 403).', params: sid, response: v1Ok },
 

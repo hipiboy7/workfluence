@@ -17,14 +17,16 @@ export class TrashUseCases {
     @Inject(DB) private readonly db: Db,
   ) {}
 
-  restorePage(id: string, me: SessionUser, meta: RequestMeta): Promise<{ ok: true; movedToRoot: boolean }> {
+  restorePage(id: string, me: SessionUser, meta: RequestMeta): Promise<{ ok: true; movedToRoot: boolean; restrictionCarried: boolean }> {
     return this.db.transaction(async (tx) => {
-      const { page, movedToRoot } = await this.svc.restorePage(id, me, tx);
+      const { page, movedToRoot, carriedFrom } = await this.svc.restorePage(id, me, tx);
+      // 물려받던 보기 제한을 옮겨 적었으면 어느 상위의 것이었는지 남긴다 (P23 FR-2608)
+      const detail = carriedFrom.length ? { title: page.title, movedToRoot, restrictionCarriedFrom: carriedFrom } : { title: page.title, movedToRoot };
       await this.audit.record(
-        { action: 'page.restore.trash', actorId: me.id, targetType: 'page', targetId: id, detail: { title: page.title, movedToRoot }, ip: meta.ip },
+        { action: 'page.restore.trash', actorId: me.id, targetType: 'page', targetId: id, detail, ip: meta.ip },
         tx,
       );
-      return { ok: true as const, movedToRoot };
+      return { ok: true as const, movedToRoot, restrictionCarried: carriedFrom.length > 0 };
     });
   }
 

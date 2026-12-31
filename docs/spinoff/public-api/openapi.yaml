@@ -198,7 +198,7 @@ paths:
             maximum: 500
             minimum: 1
             type: integer
-        - description: "행위 코드로 거른다. 값: auth.login.success · auth.login.failure · auth.logout · auth.password.change · auth.id.recover · auth.password.recover · user.signup · user.create · user.approve · user.unlock · user.password.reset · user.sessions.terminate · user.role.change · user.grants.change · user.suspend · user.unsuspend · category.create · space.create · space.update · space.status.change · space.delete · space.member.add · space.member.role.change · space.member.remove · page.create · page.update · page.move · page.delete · page.restore · page.version.restore · attachment.upload · attachment.download · attachment.delete · comment.create · comment.update · comment.delete · page.restore.trash · space.restore · trash.purge · audit.purge · backup.create · backup.restore · label.attach · label.detach · category.update · category.delete · settings.update · page.export · page.collab.save · page.collab.flush · page.collab.title · template.create · template.update · template.delete · mail.send · mail.fail · page.collab.reject · llm.provider.create · llm.provider.delete · llm.ask · llm.conversation.purge · auth.password.reset.request · auth.password.reset · auth.email.help · api_token.create · api_token.revoke"
+        - description: "행위 코드로 거른다. 값: auth.login.success · auth.login.failure · auth.logout · auth.password.change · auth.id.recover · auth.password.recover · user.signup · user.create · user.approve · user.unlock · user.password.reset · user.sessions.terminate · user.role.change · user.grants.change · user.suspend · user.unsuspend · category.create · space.create · space.update · space.status.change · space.delete · space.member.add · space.member.role.change · space.member.remove · page.create · page.update · page.move · page.delete · page.restore · page.version.restore · page.restrict · attachment.upload · attachment.download · attachment.delete · comment.create · comment.update · comment.delete · page.restore.trash · space.restore · trash.purge · audit.purge · backup.create · backup.restore · label.attach · label.detach · category.update · category.delete · settings.update · page.export · page.collab.save · page.collab.flush · page.collab.title · template.create · template.update · template.delete · mail.send · mail.fail · page.collab.reject · llm.provider.create · llm.provider.delete · llm.ask · llm.conversation.purge · auth.password.reset.request · auth.password.reset · auth.email.help · api_token.create · api_token.revoke"
           in: query
           name: action
           required: false
@@ -2805,6 +2805,13 @@ paths:
                           maximum: 9007199254740991
                           minimum: -9007199254740991
                           type: integer
+                        restriction:
+                          description: "이 페이지에 직접 건 제한 — none(없음)·edit(고칠 사람을 정함)·view(볼 사람과 고칠 사람을 정함). 상위의 view는 하위도 가리지만 여기에는 나오지 않는다. 내가 볼 수 없는 페이지는 응답에 아예 없다"
+                          enum:
+                            - none
+                            - edit
+                            - view
+                          type: string
                         spaceId:
                           description: "스페이스의 id"
                           type: string
@@ -2831,6 +2838,7 @@ paths:
                         - position
                         - currentVersionNo
                         - updatedAt
+                        - restriction
                         - createdBy
                         - createdByUsername
                         - createdByName
@@ -3037,6 +3045,13 @@ paths:
                     maximum: 9007199254740991
                     minimum: -9007199254740991
                     type: integer
+                  restriction:
+                    description: "이 페이지에 직접 건 제한 — none(없음)·edit(고칠 사람을 정함)·view(볼 사람과 고칠 사람을 정함). 상위의 view는 하위도 가리지만 여기에는 나오지 않는다. 내가 볼 수 없는 페이지는 응답에 아예 없다"
+                    enum:
+                      - none
+                      - edit
+                      - view
+                    type: string
                   spaceId:
                     description: "스페이스의 id"
                     type: string
@@ -3063,6 +3078,7 @@ paths:
                   - position
                   - currentVersionNo
                   - updatedAt
+                  - restriction
                   - createdBy
                   - createdByUsername
                   - createdByName
@@ -3187,7 +3203,7 @@ paths:
       tags:
         - pages
     get:
-      description: "페이지 하나를 본문과 함께 읽는다. 조상 경로(`ancestors`)와 지금 버전 번호(`currentVersionNo`)가 함께 온다 — 고칠 때 기준 버전으로 쓴다. 만든 사람·마지막으로 고친 사람(id·아이디·이름)도 온다. `format`(쿼리)으로 본문 형식을 고른다 — markdown(기본)·json·text."
+      description: "페이지 하나를 본문과 함께 읽는다. 조상 경로(`ancestors`)와 지금 버전 번호(`currentVersionNo`)가 함께 온다 — 고칠 때 기준 버전으로 쓴다. 만든 사람·마지막으로 고친 사람(id·아이디·이름)과 이 페이지에 건 제한의 단계(`restriction`)도 온다. 제한은 읽기만 한다 — 거는 것은 화면에서 한다. `format`(쿼리)으로 본문 형식을 고른다 — markdown(기본)·json·text."
       operationId: pages.get
       parameters:
         - description: "페이지의 id"
@@ -3280,6 +3296,13 @@ paths:
                     maximum: 9007199254740991
                     minimum: -9007199254740991
                     type: integer
+                  restriction:
+                    description: "이 페이지에 직접 건 제한 — none(없음)·edit(고칠 사람을 정함)·view(볼 사람과 고칠 사람을 정함). 상위의 view는 하위도 가리지만 여기에는 나오지 않는다. 내가 볼 수 없는 페이지는 응답에 아예 없다"
+                    enum:
+                      - none
+                      - edit
+                      - view
+                    type: string
                   spaceId:
                     description: "스페이스의 id"
                     type: string
@@ -3306,6 +3329,7 @@ paths:
                   - position
                   - currentVersionNo
                   - updatedAt
+                  - restriction
                   - createdBy
                   - createdByUsername
                   - createdByName
@@ -3477,6 +3501,13 @@ paths:
                     maximum: 9007199254740991
                     minimum: -9007199254740991
                     type: integer
+                  restriction:
+                    description: "이 페이지에 직접 건 제한 — none(없음)·edit(고칠 사람을 정함)·view(볼 사람과 고칠 사람을 정함). 상위의 view는 하위도 가리지만 여기에는 나오지 않는다. 내가 볼 수 없는 페이지는 응답에 아예 없다"
+                    enum:
+                      - none
+                      - edit
+                      - view
+                    type: string
                   spaceId:
                     description: "스페이스의 id"
                     type: string
@@ -3503,6 +3534,7 @@ paths:
                   - position
                   - currentVersionNo
                   - updatedAt
+                  - restriction
                   - createdBy
                   - createdByUsername
                   - createdByName
@@ -3692,6 +3724,13 @@ paths:
                     maximum: 9007199254740991
                     minimum: -9007199254740991
                     type: integer
+                  restriction:
+                    description: "이 페이지에 직접 건 제한 — none(없음)·edit(고칠 사람을 정함)·view(볼 사람과 고칠 사람을 정함). 상위의 view는 하위도 가리지만 여기에는 나오지 않는다. 내가 볼 수 없는 페이지는 응답에 아예 없다"
+                    enum:
+                      - none
+                      - edit
+                      - view
+                    type: string
                   spaceId:
                     description: "스페이스의 id"
                     type: string
@@ -3718,6 +3757,7 @@ paths:
                   - position
                   - currentVersionNo
                   - updatedAt
+                  - restriction
                   - createdBy
                   - createdByUsername
                   - createdByName
@@ -4235,6 +4275,13 @@ paths:
                     maximum: 9007199254740991
                     minimum: -9007199254740991
                     type: integer
+                  restriction:
+                    description: "이 페이지에 직접 건 제한 — none(없음)·edit(고칠 사람을 정함)·view(볼 사람과 고칠 사람을 정함). 상위의 view는 하위도 가리지만 여기에는 나오지 않는다. 내가 볼 수 없는 페이지는 응답에 아예 없다"
+                    enum:
+                      - none
+                      - edit
+                      - view
+                    type: string
                   spaceId:
                     description: "스페이스의 id"
                     type: string
@@ -4261,6 +4308,7 @@ paths:
                   - position
                   - currentVersionNo
                   - updatedAt
+                  - restriction
                   - createdBy
                   - createdByUsername
                   - createdByName
@@ -7277,7 +7325,7 @@ paths:
         - trash
   "/trash/pages/{id}/restore":
     post:
-      description: "부모가 없어졌으면 맨 위로 되살리고 `movedToRoot`가 참이다."
+      description: "부모가 없어졌으면 맨 위로 되살리고 `movedToRoot`가 참이다. 물려받던 보기 제한이 있었으면 그 페이지에 옮겨 적고 `restrictionCarried`가 참이다."
       operationId: trash.restorePage
       parameters:
         - description: "페이지의 id"
@@ -7301,9 +7349,13 @@ paths:
                     const: true
                     description: "성공이면 늘 true"
                     type: boolean
+                  restrictionCarried:
+                    description: "맨 위로 올라가며 상위 페이지에서 물려받던 보기 제한을 이 페이지에 옮겨 적었으면 true"
+                    type: boolean
                 required:
                   - ok
                   - movedToRoot
+                  - restrictionCarried
                 type: object
           description: "성공"
         "400":

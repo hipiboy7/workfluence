@@ -8,13 +8,13 @@ import { AuditService } from '../audit/audit.service';
 import { RevocationBus } from '../common/revocation.bus';
 import { loadEnv } from '../config/config.module';
 import { auditEvents } from '../db/schema';
-import { InAppChannel, NotificationsService } from '../notifications/notifications.service';
 import { PolicyUseCases } from '../settings/policy.usecases';
 import { SettingsService } from '../settings/settings.service';
 import { SpacesService } from '../spaces/spaces.service';
 import { UserUseCases } from '../users/users.usecases';
 import { UsersService } from '../users/users.service';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../test/db';
+import { testNotifications } from '../test/notifications';
 import { person } from '../test/people';
 import { V1AuditController, V1PolicyController, V1UsersController } from './v1-admin.controller';
 
@@ -42,7 +42,7 @@ beforeEach(async () => {
   const settings = new SettingsService(db, env);
   const auditSvc = new AuditService(db, settings);
   const usersSvc = new UsersService(db, new SettingsService(db, loadEnv()), bus);
-  const ucUsers = new UserUseCases(usersSvc, new AuditService(db), new SpacesService(db), new NotificationsService(db, new InAppChannel()), bus, db);
+  const ucUsers = new UserUseCases(usersSvc, new AuditService(db), new SpacesService(db), testNotifications(db), bus, db);
   users = new V1UsersController(usersSvc, ucUsers);
   policy = new V1PolicyController(new PolicyUseCases(settings, auditSvc, db));
   audit = new V1AuditController(auditSvc);

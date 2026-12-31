@@ -15,6 +15,9 @@ import {
   isAdminRole,
   pageAccess,
   passwordRuleText,
+  carryRestriction,
+  restrictionToStore,
+  sameRestriction,
   spaceAccess,
   suspendProblem,
   unsuspendProblem,
@@ -640,5 +643,91 @@ describe('canResetPasswordByMail — 내 email로 재설정 링크를 받을 수
   it('**승인 대기·정지는 받지 않는다** — 로그인할 수 없는 계정이다', () => {
     expect(canResetPasswordByMail({ ...local, status: 'pending' })).toBe(false);
     expect(canResetPasswordByMail({ ...local, status: 'suspended' })).toBe(false);
+  });
+});
+
+describe('restrictionToStore — 걸 때 실제로 적을 것 (P23 D.2 · A.1-3)', () => {
+  const people = [{ userId: 'a', canEdit: false }, { userId: 'b', canEdit: true }];
+
+  it('없음이면 목록을 비운다 — 거는 사람도 넣지 않는다', () => {
+    expect(restrictionToStore({ level: 'none', people }, 'me')).toEqual({ level: 'none', people: [] });
+  });
+
+  it('편집 제한이면 목록의 모두가 고칠 사람이다', () => {
+    expect(restrictionToStore({ level: 'edit', people }, null).people).toEqual([{ userId: 'a', canEdit: true }, { userId: 'b', canEdit: true }]);
+  });
+
+  it('보기 제한이면 고칠 사람을 받은 대로 가른다', () => {
+    expect(restrictionToStore({ level: 'view', people }, null)).toEqual({ level: 'view', people });
+  });
+
+  it('**거는 사람이 Crew면 고칠 사람으로 넣는다** — 보기로만 적어 보냈어도 스스로 잠기지 않는다', () => {
+    expect(restrictionToStore({ level: 'view', people: [] }, 'me').people).toEqual([{ userId: 'me', canEdit: true }]);
+    expect(restrictionToStore({ level: 'view', people }, 'a').people).toEqual([{ userId: 'a', canEdit: true }, { userId: 'b', canEdit: true }]);
+  });
+});
+
+describe('sameRestriction', () => {
+  const a = { userId: 'a', canEdit: true };
+  const b = { userId: 'b', canEdit: false };
+  it('줄의 순서는 보지 않고, 단계·사람·고치기가 다르면 다르다', () => {
+    expect(sameRestriction({ level: 'view', people: [a, b] }, { level: 'view', people: [b, a] })).toBe(true);
+    expect(sameRestriction({ level: 'view', people: [a] }, { level: 'edit', people: [a] })).toBe(false);
+    expect(sameRestriction({ level: 'view', people: [a] }, { level: 'view', people: [a, b] })).toBe(false);
+    expect(sameRestriction({ level: 'view', people: [b] }, { level: 'view', people: [{ ...b, canEdit: true }] })).toBe(false);
+  });
+});
+
+describe('carryRestriction — 맨 위로 되살릴 때 옮겨 적을 제한 (P23 D.4-1, FR-2610)', () => {
+  const none = { level: 'none' as const, people: [] };
+  const see = (userId: string) => ({ userId, canEdit: false });
+  const edit = (userId: string) => ({ userId, canEdit: true });
+
+  it('물려받던 것이 없으면 자기 것 그대로다', () => {
+    const own = { level: 'edit' as const, people: [edit('a')] };
+    expect(carryRestriction(own, [])).toBe(own);
+  });
+
+  it('**자기가 없음이었으면 볼 사람 모두가 고친다** — 거짓으로 적으면 고치던 사람이 못 고친다', () => {
+    expect(carryRestriction(none, [['a', 'b']])).toEqual({ level: 'view', people: [edit('a'), edit('b')] });
+  });
+
+  it('상위가 여럿이면 **모두에 든 사람**만 본다', () => {
+    expect(carryRestriction(none, [['a', 'b', 'c'], ['b', 'c', 'd']])).toEqual({ level: 'view', people: [edit('b'), edit('c')] });
+  });
+
+  it('자기도 보기 제한이면 자기 목록과도 겹쳐야 하고, 고칠 사람은 자기 목록을 따른다', () => {
+    expect(carryRestriction({ level: 'view', people: [edit('b'), see('c'), edit('z')] }, [['a', 'b', 'c']])).toEqual({ level: 'view', people: [edit('b'), see('c')] });
+  });
+
+  it('자기가 편집 제한이었으면 볼 사람은 상위가, 고칠 사람은 자기 목록이 정한다 — 상위 목록에 없는 고칠 사람은 넣지 않는다', () => {
+    expect(carryRestriction({ level: 'edit', people: [edit('b'), edit('z')] }, [['a', 'b']])).toEqual({ level: 'view', people: [see('a'), edit('b')] });
+  });
+
+  it('겹치는 사람이 없으면 빈 목록의 보기 제한이다 — 열지 않는다', () => {
+    expect(carryRestriction(none, [['a'], ['b']])).toEqual({ level: 'view', people: [] });
+  });
+
+  it('**옮겨 적은 뒤의 판정이 옮기기 전과 같다** — 두 사람의 모든 조합에서', () => {
+    const user = { id: 'u', role: 'member' as const };
+    const space = { kind: 'team' as const, access: spaceAccess(user, { kind: 'team', status: 'active', createdBy: 'o' }, 'editor', 3) };
+    const mineOf = (s: { people: { userId: string; canEdit: boolean }[] }) => {
+      const p = s.people.find((x) => x.userId === 'u');
+      return p ? (p.canEdit ? ('edit' as const) : ('view' as const)) : null;
+    };
+    const lists = [[], [see('u')], [edit('u')], [edit('x')], [edit('u'), see('x')]];
+    let n = 0;
+    for (const level of PAGE_RESTRICTIONS)
+      for (const own of level === 'none' ? [[]] : lists.map((l) => (level === 'edit' ? l.map((p) => ({ ...p, canEdit: true })) : l)))
+        for (const up1 of lists)
+          for (const up2 of [null, ...lists]) {
+            const self = { level, people: own };
+            const ups = up2 ? [up1, up2] : [up1];
+            const before = pageAccess(user, space, [{ restriction: level, mine: mineOf(self) }, ...ups.map((people) => ({ restriction: 'view' as const, mine: mineOf({ people }) }))]);
+            const next = carryRestriction(self, ups.map((l) => l.map((p) => p.userId)));
+            expect(pageAccess(user, space, [{ restriction: next.level, mine: mineOf(next) }])).toEqual(before);
+            n += 1;
+          }
+    expect(n).toBe(11 * 5 * 6);
   });
 });

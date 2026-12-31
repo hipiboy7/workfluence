@@ -71,6 +71,7 @@ export class V1PagesController {
       position: page.position,
       currentVersionNo: page.currentVersionNo,
       updatedAt: page.updatedAt,
+      restriction: page.restriction,
       ...who,
       format,
       body: docToBody(format, page.content),

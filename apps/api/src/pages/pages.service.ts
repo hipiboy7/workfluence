@@ -12,6 +12,7 @@ import {
   type CreatePageDto,
   type DocNode,
   type MovePageDto,
+  type PageRestriction,
   type PageSummary,
   type PageDiffView,
   type PageVersionView,
@@ -28,8 +29,9 @@ import { REINDEX_SELECT_SQL, reindexRows, type ReindexRow } from './reindex';
 import { pageVersions, pages, spaces, users, type PageRow } from '../db/schema';
 import { NotificationsService } from '../notifications/notifications.service';
 import { SpacesService } from '../spaces/spaces.service';
-import { PageAccessService } from './page-access.service';
-import { checkMove, placeAt, type TreeNode } from './domain/tree';
+import { PageAccessService, inheritedFrom, type PageContext } from './page-access.service';
+import { checkMove, indexAmongAll, placeAt, type TreeNode } from './domain/tree';
+import { notHidden } from './hidden-pages';
 import { lockTree } from './tree-lock';
 
 /**
@@ -50,11 +52,32 @@ export function toPageSummary(p: PageRow): PageSummary {
     position: p.position,
     currentVersionNo: p.currentVersionNo,
     updatedAt: p.updatedAt.toISOString(),
+    restriction: p.restriction as PageRestriction,
+  };
+}
+
+/** 페이지 응답 — 본문과, 이 사람이 여기서 할 수 있는 일·물려받은 제한 (P23 E절) */
+function toPageView(p: PageRow, content: DocNode, { access, chain }: Pick<PageContext, 'access' | 'chain'>): PageView {
+  return {
+    ...toPageSummary(p),
+    content,
+    createdBy: p.createdBy,
+    updatedBy: p.updatedBy,
+    createdAt: p.createdAt.toISOString(),
+    access,
+    inheritedFrom: inheritedFrom(chain),
   };
 }
 
 /** 옮기기의 한쪽 끝 — 감사(`page.move`)가 어디서 어디로를 적는다 */
 type MoveEnd = { parentId: string | null; position: number };
+export type MoveOutcome = {
+  page: PageSummary;
+  from: MoveEnd;
+  to: MoveEnd & { index: number };
+  /** 물려받는 보기 제한이 바뀌었으면 앞뒤의 상위 페이지 id — 같으면 `null` (P23 FR-2608) */
+  inherited: { from: string[]; to: string[] } | null;
+};
 
 @Injectable()
 export class PagesService {
@@ -69,13 +92,13 @@ export class PagesService {
     return (await this.access.context(id, principal)).page; // 볼 수 없으면 여기서 404
   }
 
-  /** 스페이스의 페이지 트리 (삭제된 것은 빠진다 — FR-330) */
+  /** 스페이스의 페이지 트리 — 삭제된 것(FR-330)과 이 사람에게 가려진 것(P23 FR-2603)은 빠진다. 가려진 페이지의 하위도 가려지므로 부모 없는 줄이 생기지 않는다 */
   async tree(spaceId: string, principal: Principal): Promise<PageSummary[]> {
     await this.spaces.context(spaceId, principal);
     const rows = await this.db
       .select()
       .from(pages)
-      .where(and(eq(pages.spaceId, spaceId), isNull(pages.deletedAt)))
+      .where(and(eq(pages.spaceId, spaceId), isNull(pages.deletedAt), notHidden(principal, pages.id, spaceId)))
       .orderBy(asc(pages.position), asc(pages.createdAt));
     return rows.map(toPageSummary);
   }
@@ -108,35 +131,25 @@ export class PagesService {
   }
 
   async get(id: string, principal: Principal): Promise<PageView> {
-    const page = await this.readable(id, principal);
+    const ctx = await this.access.context(id, principal);
+    const { page } = ctx;
     const version = await this.db.query.pageVersions.findFirst({
       where: and(eq(pageVersions.pageId, id), eq(pageVersions.versionNo, page.currentVersionNo)),
     });
     if (!version) throw new NotFoundException('현재 버전을 찾을 수 없다');
-    return {
-      ...toPageSummary(page),
-      content: version.contentJson as DocNode,
-      createdBy: page.createdBy,
-      updatedBy: page.updatedBy,
-      createdAt: page.createdAt.toISOString(),
-    };
+    return toPageView(page, version.contentJson as DocNode, ctx);
   }
 
   /**
-   * 조상 경로 — 뿌리부터 부모까지(자기는 뺀다). 공개 API가 빵부스러기로 쓴다 (분석서 G4). 트리 전체를 받아 계산하지 않고 부모를 따라 올라간다.
-   * 트리 깊이 상한(`PAGE_TREE_MAX_DEPTH`)이 있어 질의 수가 그 안이고, 고리가 있어도 끝난다
+   * 조상 경로 — 뿌리부터 부모까지(자기는 뺀다). 공개 API가 빵부스러기로 쓴다 (분석서 G4). 판정이 읽은 사슬 그대로다 — 읽을 수 있으면 조상도 모두
+   * 읽을 수 있어 거를 것이 없다 (P23 C.2)
    */
   async ancestors(id: string, principal: Principal): Promise<{ id: string; title: string }[]> {
-    const page = await this.readable(id, principal);
-    const chain: { id: string; title: string }[] = [];
-    let parentId = page.parentId;
-    for (let n = 0; parentId && n <= PAGE_TREE_MAX_DEPTH; n++) {
-      const parent = await this.db.query.pages.findFirst({ where: and(eq(pages.id, parentId), isNull(pages.deletedAt)) });
-      if (!parent) break;
-      chain.unshift({ id: parent.id, title: parent.title });
-      parentId = parent.parentId;
-    }
-    return chain;
+    const { chain } = await this.access.context(id, principal);
+    return chain
+      .slice(1)
+      .reverse()
+      .map((c) => ({ id: c.id, title: c.title }));
   }
 
   async create(dto: CreatePageDto, principal: Principal, tx: Db = this.db, onMentions?: (m: MentionOutcome) => void): Promise<PageView> {
@@ -184,11 +197,11 @@ export class PagesService {
     // **부른 사람들을 호출부에 넘긴다** — 메일은 커밋 뒤에 보낸다 (FR-754). 이것이 없어 새 페이지 본문의
     // 멘션은 알림함에만 가고 메일은 가지 않았다 (P8 자체 점검 6, Phase 6부터)
     const mentions = await this.notifications.notifyMentions(
-      { doc: content, pageId: page.id, commentId: null, spaceId: page.spaceId, actorId: principal.id },
+      { doc: content, pageId: page.id, commentId: null, actorId: principal.id },
       tx,
     );
     onMentions?.(mentions);
-    return { ...toPageSummary(page), content, createdBy: principal.id, updatedBy: principal.id, createdAt: page.createdAt.toISOString() };
+    return toPageView(page, content, await this.access.context(page.id, principal, tx));
   }
 
   /** 저장 (FR-322, FR-323). 호출부가 트랜잭션을 준다 — 감사 기록과 같은 트랜잭션이어야 한다 */
@@ -199,6 +212,8 @@ export class PagesService {
     // 같은 version_no를 쓰려다 unique 위반으로 죽는다
     const [locked] = await tx.select().from(pages).where(and(eq(pages.id, id), isNull(pages.deletedAt))).for('update');
     if (!locked) throw new NotFoundException('페이지를 찾을 수 없다');
+    // **잠근 뒤 다시 본다** (P23 D.2) — 기다리는 사이 제한이 걸렸거나 Crew에서 빠졌을 수 있다. 제한을 거는 쪽도 이 행을 쓰므로 줄을 선다
+    const ctx = await this.access.assertWrite(id, principal, tx);
     if (locked.currentVersionNo !== dto.baseVersionNo) {
       throw new ConflictException({
         message: '다른 사용자가 먼저 저장했다. 최신 버전을 불러와 다시 편집해야 한다',
@@ -226,14 +241,13 @@ export class PagesService {
         doc: content,
         pageId: page.id,
         commentId: null,
-        spaceId: page.spaceId,
         actorId: principal.id,
         previousDoc: (previous?.contentJson as DocNode | undefined) ?? null,
       },
       tx,
     );
     onMentions?.(mentions);
-    return { ...toPageSummary(page), content, createdBy: page.createdBy, updatedBy: principal.id, createdAt: page.createdAt.toISOString() };
+    return toPageView(page, content, ctx);
   }
 
   /**
@@ -274,7 +288,6 @@ export class PagesService {
         doc: content,
         pageId: page.id,
         commentId: null,
-        spaceId: page.spaceId,
         actorId,
         previousDoc: (previous?.contentJson as DocNode | undefined) ?? null,
         // **여기서 actorId는 "마지막으로 키를 누른 사람"이지 멘션을 쓴 사람이 아니다.**
@@ -392,11 +405,12 @@ export class PagesService {
     await this.access.assertWrite(id, principal, tx);
     const [locked] = await tx.select().from(pages).where(and(eq(pages.id, id), isNull(pages.deletedAt))).for('update');
     if (!locked) throw new NotFoundException('페이지를 찾을 수 없다');
+    const ctx = await this.access.assertWrite(id, principal, tx); // 잠근 뒤 다시 본다 — `update`와 같다 (P23 D.2)
     const old = await tx.query.pageVersions.findFirst({ where: and(eq(pageVersions.pageId, id), eq(pageVersions.versionNo, versionNo)) });
     if (!old) throw new NotFoundException('버전을 찾을 수 없다');
     const content = stampSchemaVersion(old.contentJson as DocNode);
     const page = await this.appendVersion(tx, locked, old.title, content, principal.id);
-    return { ...toPageSummary(page), content, createdBy: page.createdBy, updatedBy: principal.id, createdAt: page.createdAt.toISOString() };
+    return toPageView(page, content, ctx);
   }
 
   /**
@@ -409,16 +423,18 @@ export class PagesService {
    *   중지되거나 Crew에서 빠진 것까지(병합 전 보안 검토 3). 권한은 잠그기 전에도 한 번 본다 — 권한 없는 사람은 줄에 서지 않는다
    * - 형제의 줄은 자리만 고친다 — 내용이 바뀐 것이 아니라 "최근에 고친 문서"에 올리지 않는다. 옛 부모 아래의 틈은 그대로 둔다(순서는 같다)
    *
+   * **받은 번호는 옮기는 사람에게 보이는 형제 가운데 몇 번째다** (P23 D.4-3) — 가려진 형제가 있으면 모든 형제의 번호로 바꾼다(`indexAmongAll`).
+   *
    * 감사(`page.move`)에 적을 **어디서 어디로**를 함께 돌려준다 — 요청한 값만 적으면 실제로 놓인 자리와 옛 부모를 되짚을 수 없었다(병합 전 검토)
    */
-  async move(id: string, dto: MovePageDto, principal: Principal, tx: Db): Promise<{ page: PageSummary; from: MoveEnd; to: MoveEnd & { index: number } }> {
+  async move(id: string, dto: MovePageDto, principal: Principal, tx: Db): Promise<MoveOutcome> {
     const { page: found } = await this.access.assertWrite(id, principal, tx);
     await lockTree(tx, found.spaceId);
     // 잠근 뒤 다시 읽는다 — 그 사이 지웠으면 404, 옮겼으면 그 자리가 "어디서"다. 스페이스는 바뀌지 않는다(다른 스페이스로 옮기지 않는다)
-    const { page } = await this.access.assertWrite(id, principal, tx);
+    const { page, chain } = await this.access.assertWrite(id, principal, tx);
     if (dto.parentId) await this.assertParent(tx, dto.parentId, page.spaceId, id, principal);
     const siblings = await tx
-      .select({ id: pages.id, position: pages.position })
+      .select({ id: pages.id, position: pages.position, shown: sql<boolean>`${notHidden(principal, pages.id, page.spaceId)}` })
       .from(pages)
       .where(
         and(
@@ -428,7 +444,8 @@ export class PagesService {
         ),
       )
       .orderBy(asc(pages.position), asc(pages.createdAt));
-    const placed = placeAt(siblings, id, dto.position);
+    const index = indexAmongAll(siblings.map((s) => s.id), new Set(siblings.flatMap((s) => (s.shown ? [s.id] : []))), id, dto.position);
+    const placed = placeAt(siblings, id, index);
     if (placed.renumber) {
       const was = new Map(siblings.map((s) => [s.id, s.position]));
       const changed = placed.renumber.filter((r) => r.id !== id && was.get(r.id) !== r.position);
@@ -445,11 +462,14 @@ export class PagesService {
       .set({ parentId: dto.parentId, position: placed.position, updatedBy: principal.id, updatedAt: sql`now()` })
       .where(eq(pages.id, id))
       .returning();
-    const index = Math.max(0, Math.min(Math.trunc(dto.position), siblings.filter((s) => s.id !== id).length));
+    const before = inheritedFrom(chain).map((s) => s.id);
+    // 새 부모를 읽을 수 있으므로 옮긴 뒤에도 읽을 수 있다 — 여기서 404가 나지 않는다
+    const after = inheritedFrom((await this.access.context(id, principal, tx)).chain).map((s) => s.id);
     return {
       page: toPageSummary(row),
       from: { parentId: page.parentId, position: page.position },
       to: { parentId: dto.parentId, position: placed.position, index },
+      inherited: [...before].sort().join() === [...after].sort().join() ? null : { from: before, to: after },
     };
   }
 
@@ -459,7 +479,9 @@ export class PagesService {
     // 트리를 바꾸는 일은 줄을 선다 (P14 D.1) — 지우는 부모 아래로 누가 옮기면 고아가 생긴다. 잠근 뒤 다시 읽는다(그 사이 누가 지웠을 수 있다)
     await lockTree(tx, found.spaceId);
     const { page } = await this.access.assertWrite(id, principal, tx);
-    const children = await tx.select({ id: pages.id }).from(pages).where(and(eq(pages.parentId, id), isNull(pages.deletedAt)));
+    const children = await tx.select({ shown: sql<boolean>`${notHidden(principal, pages.id, page.spaceId)}` }).from(pages).where(and(eq(pages.parentId, id), isNull(pages.deletedAt)));
+    // 가려진 하위만 남았으면 화면에는 없는데 막힌다 — 고장으로 보이지 않게 말한다. 있다는 것은 드러나지만, 숨기고 지우면 고아가 생긴다 (P23 D.4-4)
+    if (children.length && !children.some((c) => c.shown)) throw new BadRequestException('볼 수 없는 하위 페이지가 있다 — 공간의 주인에게 묻는다');
     if (children.length) throw new BadRequestException('하위 페이지가 있는 페이지는 삭제할 수 없다. 하위를 먼저 옮기거나 삭제한다');
     await tx.update(pages).set({ deletedAt: sql`now()`, updatedBy: principal.id, updatedAt: sql`now()` }).where(eq(pages.id, id));
     return page;

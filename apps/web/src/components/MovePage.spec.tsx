@@ -16,6 +16,7 @@ const page = (id: string, parentId: string | null, position: number): PageSummar
   title: id.toUpperCase(),
   position,
   currentVersionNo: 1,
+  restriction: 'none',
   updatedAt: '2026-09-27T00:00:00.000Z',
 });
 const tree = [page('a', null, 0), page('b', null, 1), page('a1', 'a', 0), page('a2', 'a', 1)];

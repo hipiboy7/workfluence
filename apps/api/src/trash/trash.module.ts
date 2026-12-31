@@ -26,7 +26,7 @@ export class TrashController {
   }
 
   @Post('pages/:id/restore')
-  restorePage(@Param('id', UuidPipe) id: string, @CurrentUser() me: SessionUser, @Req() req: Request): Promise<{ ok: true; movedToRoot: boolean }> {
+  restorePage(@Param('id', UuidPipe) id: string, @CurrentUser() me: SessionUser, @Req() req: Request): Promise<{ ok: true; movedToRoot: boolean; restrictionCarried: boolean }> {
     return this.uc.restorePage(id, me, metaOf(req));
   }
 

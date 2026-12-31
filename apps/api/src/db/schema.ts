@@ -1,4 +1,4 @@
-import { DELEGABLE_ACTIONS } from '@workfluence/shared';
+import { DELEGABLE_ACTIONS, PAGE_RESTRICTIONS } from '@workfluence/shared';
 import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, customType, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 
@@ -176,6 +176,8 @@ export const pages = pgTable(
     currentVersionNo: integer('current_version_no').notNull().default(0),
     /** 현재 버전의 평문. 검색 전용 파생 데이터 (Phase 3에서 인덱스를 건다) */
     searchText: text('search_text').notNull().default(''),
+    /** 이 페이지에 직접 건 제한의 단계 — 사람은 `page_restrictions` (P23 C.1). 물려받은 것은 적지 않는다 */
+    restriction: text('restriction').notNull().default('none'),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id),
@@ -185,7 +187,33 @@ export const pages = pgTable(
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     ...timestamps,
   },
-  (t) => [index('pages_space_parent_idx').on(t.spaceId, t.parentId, t.position)],
+  (t) => [
+    index('pages_space_parent_idx').on(t.spaceId, t.parentId, t.position),
+    index('pages_view_restricted_idx').on(t.id).where(sql`${t.restriction} = 'view'`),
+    check('pages_restriction_chk', sql`${t.restriction} IN (${sql.raw(PAGE_RESTRICTIONS.map((r) => `'${r}'`).join(', '))})`),
+  ],
+);
+
+/**
+ * 제한된 페이지의 사람 (P23 C.1, `0018_page_restrictions`). `edit`이면 고칠 사람(`can_edit`은 늘 참), `view`면 볼 사람이고 그 가운데 `can_edit`이
+ * 고칠 사람이다. 쓰는 곳은 `pages/restriction-rows.ts` 하나다
+ */
+export const pageRestrictions = pgTable(
+  'page_restrictions',
+  {
+    pageId: uuid('page_id')
+      .notNull()
+      .references(() => pages.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    canEdit: boolean('can_edit').notNull(),
+    addedBy: uuid('added_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.pageId, t.userId] })],
 );
 
 /**

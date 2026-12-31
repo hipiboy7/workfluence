@@ -17,6 +17,9 @@ import { AuthGuard, CurrentUser, type SessionUser } from '../auth/auth.guard';
 import { metaOf } from '../common/request-meta';
 import { UuidPipe } from '../common/uuid.pipe';
 import { ZodPipe } from '../common/zod.pipe';
+import { PageRestrictionController } from './page-restriction.controller';
+import { PageRestrictionService } from './page-restriction.service';
+import { PageRestrictionUseCases } from './page-restriction.usecases';
 import { PagesService } from './pages.service';
 import { PageUseCases } from './pages.usecases';
 import { CollabGateway } from './collab/collab.gateway';
@@ -151,8 +154,8 @@ export class PagesController {
 @Module({
   // HTML 내보내기가 본문의 그림을 담는다 (P22 FR-2550)
   imports: [AttachmentsModule],
-  providers: [PagesService, PageUseCases, CollabGateway],
-  controllers: [PagesController],
+  providers: [PagesService, PageUseCases, PageRestrictionService, PageRestrictionUseCases, CollabGateway],
+  controllers: [PagesController, PageRestrictionController],
   // 게이트웨이를 내보낸다 — `main.ts`가 HTTP 서버에 붙이고 정리 명령이 고아 상태를 지운다
   exports: [PagesService, PageUseCases, CollabGateway],
 })

@@ -312,6 +312,41 @@ export function pageAccess(principal: Principal | null | undefined, space: { kin
   return { canRead: true, canWrite, canComment, canRestrict: canWrite && space.kind === 'team' };
 }
 
+/** 제한 목록의 한 줄 — `canEdit`이 거짓이면 보기만 하는 사람이다 (P23 C.1) */
+export type RestrictionPerson = { userId: string; canEdit: boolean };
+export type RestrictionState = { level: PageRestriction; people: RestrictionPerson[] };
+
+/**
+ * **걸 때 실제로 적을 것** (P23 D.2 · A.1-3). `none`이면 목록을 비우고, `edit`이면 목록의 모두가 고칠 사람이고, `actorId`가 있으면(거는 사람이
+ * Crew다) 고칠 사람으로 넣는다 — 스스로 잠그지 않는다. Crew가 아닌 관리자는 `null`이다(목록 없이도 지나간다)
+ */
+export function restrictionToStore(want: { level: PageRestriction; people: readonly RestrictionPerson[] }, actorId: string | null): RestrictionState {
+  if (want.level === 'none') return { level: 'none', people: [] };
+  const canEdit = new Map(want.people.map((p) => [p.userId, want.level === 'edit' || p.canEdit]));
+  if (actorId) canEdit.set(actorId, true);
+  return { level: want.level, people: [...canEdit].map(([userId, edit]) => ({ userId, canEdit: edit })) };
+}
+
+/** 두 제한이 같은가 — 줄의 순서는 보지 않는다. 같으면 쓰지도 감사에 남기지도 않는다 */
+export function sameRestriction(a: RestrictionState, b: RestrictionState): boolean {
+  const key = (s: RestrictionState): string => [s.level, ...s.people.map((p) => `${p.userId}:${p.canEdit}`).sort()].join(' ');
+  return key(a) === key(b);
+}
+
+/**
+ * **맨 위로 되살릴 때 옮겨 적을 제한** (P23 D.4-1, FR-2610). `inherited`는 물려받던 보기 제한마다의 목록이다 — 상위를 떠나면 그 제한이 사라져 공간
+ * 모두에게 열린다. 없으면 자기 것 그대로다.
+ * - 볼 사람은 물려받던 목록 모두와, 자기도 보기 제한이면 자기 목록에 **모두 든 사람**이다. 아무도 없을 수 있다 — 그때는 주인과 관리자만 본다
+ * - 고칠 사람은 자기 제한이 정한 대로다. 자기가 `none`이었으면 볼 사람 모두다 — 거짓으로 적으면 고치던 사람이 못 고친다
+ */
+export function carryRestriction(self: RestrictionState, inherited: readonly (readonly string[])[]): RestrictionState {
+  if (!inherited.length) return self;
+  const own = new Map(self.people.map((p) => [p.userId, p.canEdit]));
+  const lists = self.level === 'view' ? [...inherited, [...own.keys()]] : inherited;
+  const viewers = [...new Set(lists[0])].filter((id) => lists.every((l) => l.includes(id)));
+  return { level: 'view', people: viewers.map((userId) => ({ userId, canEdit: self.level === 'none' || own.get(userId) === true })) };
+}
+
 export type CategoryAccess = { canRename: boolean; canDelete: boolean };
 
 /**

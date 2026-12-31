@@ -17,6 +17,7 @@ const summary = (id: string, parentId: string | null, title: string): PageSummar
   title,
   position: 0,
   currentVersionNo: 1,
+  restriction: 'none',
   updatedAt: '2026-09-29T00:00:00.000Z',
 });
 // 문서 ─ 회의록 ─ 월요일, 주간(하위 없음)

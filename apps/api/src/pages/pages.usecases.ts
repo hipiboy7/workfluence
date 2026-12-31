@@ -5,6 +5,7 @@ import { AuditService } from '../audit/audit.service';
 import type { SessionUser } from '../auth/auth.guard';
 import { ConcurrencyGate } from '../auth/domain/concurrency-gate';
 import type { RequestMeta } from '../common/request-meta';
+import { RevocationBus } from '../common/revocation.bus';
 import { DB, type Db } from '../db/db.module';
 import { MentionMailService } from '../mail/mention-mail.service';
 import type { MentionOutcome } from '../notifications/notifications.service';
@@ -28,6 +29,7 @@ export class PageUseCases {
     private readonly access: PageAccessService,
     @Inject(DB) private readonly db: Db,
     private readonly attachments: AttachmentsService,
+    private readonly revocation: RevocationBus,
   ) {}
 
   async create(dto: CreatePageDto, me: SessionUser, meta: RequestMeta): Promise<PageView> {
@@ -68,12 +70,17 @@ export class PageUseCases {
   }
 
   async move(id: string, dto: MovePageDto, me: SessionUser, meta: RequestMeta): Promise<{ page: PageSummary }> {
-    return this.db.transaction(async (tx) => {
-      const { page, from, to } = await this.pages.move(id, dto, me, tx);
+    const { page, recheck } = await this.db.transaction(async (tx) => {
+      const { page, from, to, inherited } = await this.pages.move(id, dto, me, tx);
       // **어디서 어디로 옮겼나를 남긴다** (P14 병합 전 검토) — 요청한 값만 적으면 형제 수로 잘린 실제 자리와 옛 부모가 남지 않았다
-      await this.audit.record({ action: 'page.move', actorId: me.id, targetType: 'page', targetId: id, detail: { from, to }, ip: meta.ip }, tx);
-      return { page };
+      // 물려받는 보기 제한이 바뀌었으면 그것도 — 옮기기가 제한을 벗기거나 씌운다. 막지 않고 남긴다 (P23 D.4-5, FR-2608)
+      const detail = inherited ? { from, to, inheritedRestrictions: inherited } : { from, to };
+      await this.audit.record({ action: 'page.move', actorId: me.id, targetType: 'page', targetId: id, detail, ip: meta.ip }, tx);
+      return { page, recheck: inherited ? await this.access.withDescendants(id, tx) : [] };
     });
+    // 커밋된 뒤에 — 새 상위의 제한에 걸린 사람의 편집 연결을 그 자리에서 다시 본다 (P23 D.4-6)
+    this.revocation.recheckPages(recheck);
+    return { page };
   }
 
   async remove(id: string, me: SessionUser, meta: RequestMeta): Promise<{ ok: true }> {

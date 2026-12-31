@@ -73,7 +73,7 @@ export class CommentsService {
     // 멘션 알림은 **같은 트랜잭션**이다 — 댓글이 롤백되면 알림도 롤백돼야 한다.
     // **메일만 밖으로 뺀다** (FR-754): 부른 사람들을 호출부에 넘기고 커밋 뒤에 보낸다
     const mentions = await this.notifications.notifyMentions(
-      { doc: dto.body, pageId, commentId: row.id, spaceId: ctx.page.spaceId, actorId: principal.id },
+      { doc: dto.body, pageId, commentId: row.id, actorId: principal.id },
       tx,
     );
     onMentions?.(mentions);

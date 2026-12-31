@@ -11,6 +11,7 @@ const page = (id: string, parentId: string | null, position = 0): PageSummary =>
   title: id.toUpperCase(),
   position,
   currentVersionNo: 1,
+  restriction: 'none',
   updatedAt: '2026-09-27T00:00:00.000Z',
 });
 

@@ -46,9 +46,33 @@ describe('페이지의 판정은 창구 하나다 (P23 D.1)', () => {
 
   it('스페이스의 판정 함수를 직접 부르는 곳도 정한 곳뿐이다', () => {
     expect(Object.fromEntries(Object.entries(matches(/\b(spaceAccess)\((\s*)/g)).map(([f, m]) => [f, m.length]))).toEqual({
-      'spaces/spaces.service.ts': 2,
-      // 멘션 받는 사람과 알림 제목 — 묶음 2(P23 D.3)가 페이지의 판정으로 바꾼다
-      'notifications/notifications.service.ts': 2,
+      'spaces/spaces.service.ts': 3,
+    });
+  });
+
+  /**
+   * 페이지를 **여럿** 내주는 질의도 창구다 — `pages`를 읽는 파일은 모두 여기 적고, 목록을 내주면 `notHidden`을 쓴다. 새 목록이 제한을 빠뜨리면 오류 없이
+   * 새므로 파일이 늘면 여기서 멈추게 한다
+   */
+  it('**`pages`를 읽는 파일은 정한 곳뿐이고, 목록을 내주는 곳은 가려진 페이지를 뺀다** (FR-2603)', () => {
+    const reads = sources().filter(({ code }) => /\b(?:FROM|JOIN) pages\b|\.from\(pages\)|[jJ]oin\(pages,|query\.pages\./.test(code));
+    const hides = (code: string) => /notHidden\(/.test(code);
+    expect(Object.fromEntries(reads.map(({ file, code }) => [file, hides(code) ? '거른다' : '목록이 아니다']))).toEqual({
+      'pages/hidden-pages.ts': '거른다',
+      'pages/page-access.service.ts': '거른다',
+      'pages/pages.service.ts': '거른다',
+      'search/search.service.ts': '거른다',
+      'labels/labels.service.ts': '거른다',
+      'trash/trash.service.ts': '거른다',
+      // 알림의 제목은 `readableAmong`이 거른다
+      'notifications/notifications.service.ts': '목록이 아니다',
+      // 이미 판정한 페이지의 제목·저장할 정본, 빠진 사람의 제한 줄
+      'comments/comments.usecases.ts': '목록이 아니다',
+      'pages/collab/collab.gateway.ts': '목록이 아니다',
+      'spaces/spaces.service.ts': '목록이 아니다',
+      // 사람에게 내주지 않는다 — 명령줄
+      'pages/reindex.ts': '목록이 아니다',
+      'cli/trash-purge.ts': '목록이 아니다',
     });
   });
 });

@@ -2,12 +2,12 @@ import { HttpException } from '@nestjs/common';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { v1SearchQuery } from '@workfluence/shared';
 import { pages } from '../db/schema';
-import { InAppChannel, NotificationsService } from '../notifications/notifications.service';
 import { PageAccessService } from '../pages/page-access.service';
 import { PagesService } from '../pages/pages.service';
 import { SearchService } from '../search/search.service';
 import { SpacesService } from '../spaces/spaces.service';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../test/db';
+import { testNotifications } from '../test/notifications';
 import { person, userLookup } from '../test/people';
 import { V1SearchController } from './v1-search.controller';
 
@@ -23,7 +23,7 @@ let ctrl: V1SearchController;
 beforeAll(async () => {
   ({ db } = await openTestDb());
   spacesSvc = new SpacesService(db);
-  ctrl = new V1SearchController(new SearchService(db), spacesSvc, new PagesService(db, spacesSvc, new PageAccessService(db, spacesSvc), new NotificationsService(db, new InAppChannel())), userLookup(db));
+  ctrl = new V1SearchController(new SearchService(db), spacesSvc, new PagesService(db, spacesSvc, new PageAccessService(db, spacesSvc), testNotifications(db)), userLookup(db));
 });
 afterAll(closeTestDb);
 beforeEach(() => resetTables(db));

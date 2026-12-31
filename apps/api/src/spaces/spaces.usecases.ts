@@ -83,8 +83,10 @@ export class SpaceUseCases {
 
   async removeMember(id: string, userId: string, me: SessionUser, meta: RequestMeta): Promise<SpaceMemberView[]> {
     await this.db.transaction(async (tx) => {
-      await this.spaces.removeMember(id, userId, me, tx);
-      await this.audit.record({ action: 'space.member.remove', actorId: me.id, targetType: 'space', targetId: id, detail: { userId }, ip: meta.ip }, tx);
+      const { restrictedPages } = await this.spaces.removeMember(id, userId, me, tx);
+      // 페이지 제한의 목록에서도 빠졌으면 어느 페이지였는지 남긴다 — 다시 넣어도 그 목록은 돌아오지 않는다 (P23 A.1-5)
+      const detail = restrictedPages.length ? { userId, restrictedPages } : { userId };
+      await this.audit.record({ action: 'space.member.remove', actorId: me.id, targetType: 'space', targetId: id, detail, ip: meta.ip }, tx);
     });
     return this.spaces.members(id, me);
   }

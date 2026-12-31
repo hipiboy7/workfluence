@@ -59,3 +59,19 @@ describe('RevocationBus — 토큰 하나 (P21 I.1)', () => {
     expect(seen).toEqual(['t1']);
   });
 });
+
+describe('RevocationBus — 페이지의 권한이 바뀌었다 (P23 D.4-6)', () => {
+  it('페이지 id들을 구독자에게 알리고, 던지는 구독자는 삼킨다. 빈 목록은 부르지 않는다', () => {
+    const bus = new RevocationBus();
+    const seen: (readonly string[])[] = [];
+    bus.onRecheckPages(() => {
+      throw new Error('듣는 쪽의 사정');
+    });
+    const off = bus.onRecheckPages((ids) => seen.push(ids));
+    expect(() => bus.recheckPages(['p1', 'p2'])).not.toThrow();
+    bus.recheckPages([]);
+    off();
+    bus.recheckPages(['p3']);
+    expect(seen).toEqual([['p1', 'p2']]);
+  });
+});

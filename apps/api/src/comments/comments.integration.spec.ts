@@ -5,7 +5,7 @@ import { comments, pages, users } from '../db/schema';
 import { PageAccessService } from '../pages/page-access.service';
 import { SpacesService } from '../spaces/spaces.service';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../test/db';
-import { InAppChannel, NotificationsService } from '../notifications/notifications.service';
+import { testNotifications } from '../test/notifications';
 import { CommentsService } from './comments.service';
 
 /** B등급 (P3_설계서_Content 5절). 실제 PostgreSQL. */
@@ -33,7 +33,7 @@ beforeAll(async () => {
   ({ db } = await openTestDb());
   spacesSvc = new SpacesService(db);
   // 알림은 실제 구현을 쓴다 — 댓글 저장이 알림을 만드는 것까지가 이 모듈의 동작이다
-  svc = new CommentsService(db, new PageAccessService(db, spacesSvc), new NotificationsService(db, new InAppChannel()));
+  svc = new CommentsService(db, new PageAccessService(db, spacesSvc), testNotifications(db));
 });
 afterAll(closeTestDb);
 beforeEach(() => resetTables(db));
