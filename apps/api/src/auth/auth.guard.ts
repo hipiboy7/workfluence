@@ -9,12 +9,13 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { CSRF_HEADER, can, grantsForRole, type Action, type DelegableAction, type Role } from '@workfluence/shared';
+import { CSRF_HEADER, can, isPublicApiPath, grantsForRole, type Action, type DelegableAction, type Role } from '@workfluence/shared';
 import type { Request } from 'express';
 // 타입 확장(declare module)을 하려면 그 모듈이 먼저 로드돼야 한다. Request.session도 여기서 붙는다
 import 'express-session';
 import { setRequestUser } from '../common/request-context';
 import { APP_ENV, type AppEnvToken } from '../config/config.module';
+import type { UserRow } from '../db/schema';
 import { SettingsService } from '../settings/settings.service';
 import { UsersService } from '../users/users.service';
 
@@ -49,9 +50,23 @@ declare module 'express-session' {
   }
 }
 
-const ACTION_KEY = 'wf:action';
+/** 사용자 행 → 요청의 사용자. 세션 가드와 공개 API 토큰 가드가 같은 규칙으로 만든다 (docs/spinoff/public-api 계획서 4.1절) */
+export function toSessionUser(user: UserRow): SessionUser {
+  return {
+    id: user.id,
+    username: user.username,
+    displayName: user.displayName,
+    role: user.role as Role,
+    mustChangePassword: user.mustChangePassword,
+    // **요청마다 사용자 행에서 읽는다** — 위임을 거두면 다음 요청부터 먹는다 (P11 A.1-5)
+    grants: grantsForRole(user.role as Role, user.grants),
+    hasPassword: user.passwordHash !== null,
+  };
+}
+
+export const ACTION_KEY = 'wf:action';
 const ALLOW_PENDING_PW_KEY = 'wf:allow-pending-password';
-const PUBLIC_KEY = 'wf:public';
+export const PUBLIC_KEY = 'wf:public';
 
 /** 핸들러가 요구하는 행위. 선언하지 않으면 로그인만 확인한다 */
 export const RequireAction = (action: Action) => SetMetadata(ACTION_KEY, action);
@@ -99,16 +114,7 @@ export class AuthGuard implements CanActivate {
       await new Promise<void>((resolve) => session.destroy(() => resolve()));
       throw new UnauthorizedException('사용 가능한 계정이 아니다');
     }
-    req.user = {
-      id: user.id,
-      username: user.username,
-      displayName: user.displayName,
-      role: user.role as Role,
-      mustChangePassword: user.mustChangePassword,
-      // **요청마다 사용자 행에서 읽는다** — 위임을 거두면 다음 요청부터 먹는다 (P11 A.1-5)
-      grants: grantsForRole(user.role as Role, user.grants),
-      hasPassword: user.passwordHash !== null,
-    };
+    req.user = toSessionUser(user);
     // 그 뒤의 로그 줄에 사용자가 실린다 (P11 FR-1211)
     setRequestUser(user.id);
 
@@ -136,6 +142,8 @@ export class CsrfGuard implements CanActivate {
   canActivate(ctx: ExecutionContext): boolean {
     const req = ctx.switchToHttp().getRequest<Request>();
     if (!MUTATING.has(req.method)) return true;
+    // 공개 API는 세션을 보지 않고 Bearer만 받는다 — 교차 출처 페이지는 Authorization 헤더를 붙이지 못한다 (docs/spinoff/public-api 계획서 4.2절)
+    if (typeof req.path === 'string' && isPublicApiPath(req.path)) return true;
     if (!req.headers[CSRF_HEADER]) throw new ForbiddenException(`${CSRF_HEADER} 헤더가 필요하다`);
     return true;
   }

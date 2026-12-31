@@ -2,6 +2,8 @@
 # 아래 명령은 저장소의 맨 위에서 친다 — 환경 파일은 deploy/.env다(맨 위의 .env는 개발용). 폐쇄망에서는 묶음을 푼 디렉토리에서
 # `-f compose.yml --env-file .env`로 친다(docs/guide/설치및실행가이드.md).
 # 기동 순서: docker compose -f deploy/compose.yml --env-file deploy/.env up -d
+# 한 번에 띄우기(개발 서버): deploy/.env에 COMPOSE_PROFILES=setup — 표 만들기·첫 계정·자체 서명 인증서까지 `up -d` 하나로. 아래 setup·certs
+# 같은 서버에 여럿이면: deploy/.env에 COMPOSE_PROJECT_NAME(컨테이너·볼륨 이름)·WF_HTTPS_PORT·WF_APP_IMAGE를 따로 둔다 — 겹치면 남의 스택을 잡는다
 # 마이그레이션(명시적 단계): docker compose -f deploy/compose.yml --env-file deploy/.env run --rm tools node dist/db/migrate.js
 # 시드(최초 1회):            docker compose -f deploy/compose.yml --env-file deploy/.env run --rm tools node dist/db/seed.js
 # 월간 작업:                 docker compose -f deploy/compose.yml --env-file deploy/.env run --rm tools node dist/cli/<작업>.js
@@ -19,7 +21,7 @@ x-logging: &logging
 services:
   postgres:
     image: postgres:17
-    container_name: workfluence-postgres
+    container_name: ${COMPOSE_PROJECT_NAME:-workfluence}-postgres
     logging: *logging
     environment:
       POSTGRES_DB: workfluence
@@ -32,29 +34,11 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
-    restart: unless-stopped
 
   api:
     image: ${WF_APP_IMAGE:-workfluence-app:latest}
-    container_name: workfluence-api
+    container_name: ${COMPOSE_PROJECT_NAME:-workfluence}-api
     logging: *logging
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile
-      # 사내망 빌드 서버는 프록시 뒤에 있다. 도커 데몬에만 프록시가 설정돼 있으면
-      # 이미지 받기는 되지만 RUN 단계는 밖으로 못 나가, `npm install`이 몇 분 뒤
-      # ETIMEDOUT으로 죽는다. `git clone`은 호스트 셸이 프록시를 쓰므로 성공해서
-      # "네트워크는 된다"고 오판하기 쉽다. 값은 셸 환경에서 받아 오므로 저장소에
-      # 사내 주소가 남지 않고, 프록시가 없는 폐쇄망 반입 서버에서는 빈 값이라 무해하다.
-      args:
-        # 빌드한 커밋 — 이미지의 라벨이 된다. 반입 묶음이 지금 커밋으로 빌드된 이미지인지 이것으로 본다 (P13 FR-1404)
-        GIT_SHA: ${GIT_SHA:-unknown}
-        HTTP_PROXY: ${HTTP_PROXY:-}
-        HTTPS_PROXY: ${HTTPS_PROXY:-}
-        NO_PROXY: ${NO_PROXY:-}
-        http_proxy: ${http_proxy:-}
-        https_proxy: ${https_proxy:-}
-        no_proxy: ${no_proxy:-}
     environment:
       WF_ENV: production
       WF_PORT: "3000"
@@ -92,6 +76,13 @@ services:
       WF_COLLAB_IDLE_SAVE_MS: ${WF_COLLAB_IDLE_SAVE_MS:-5000}
       WF_COLLAB_PING_MS: ${WF_COLLAB_PING_MS:-30000}
       WF_COLLAB_RECHECK_MS: ${WF_COLLAB_RECHECK_MS:-300000}
+      WF_CHAT_ENABLED: ${WF_CHAT_ENABLED:-true}
+      WF_CHAT_MAX_MESSAGE_CHARS: ${WF_CHAT_MAX_MESSAGE_CHARS:-4000}
+      WF_CHAT_SEND_PER_MIN: ${WF_CHAT_SEND_PER_MIN:-60}
+      WF_CHAT_MAX_CONNECTIONS_PER_USER: ${WF_CHAT_MAX_CONNECTIONS_PER_USER:-5}
+      WF_CHAT_PING_MS: ${WF_CHAT_PING_MS:-30000}
+      WF_CHAT_RECHECK_MS: ${WF_CHAT_RECHECK_MS:-300000}
+      WF_CHAT_MAX_FRAME_BYTES: ${WF_CHAT_MAX_FRAME_BYTES:-65536}
       WF_MAIL_ENABLED: ${WF_MAIL_ENABLED:-false}
       WF_MAIL_MOCK: ${WF_MAIL_MOCK:-true}
       # 사내 메일 API (P18_설계서_Mail E절) — 현장 절차는 설치및실행가이드 "사내 메일 연결하기". 인증 값은 deploy/.env에만
@@ -104,6 +95,8 @@ services:
       # Phase 10 — 사내 LLM (P10_설계서_Llm I절). 마스터 키는 **deploy/.env에만** 둔다 (비면 키 없는 LLM만 등록된다)
       WF_LLM_MASTER_KEY: ${WF_LLM_MASTER_KEY:-}
       WF_LLM_TIMEOUT_MS: ${WF_LLM_TIMEOUT_MS:-600000}
+      # 공개 API (docs/spinoff/public-api) — 토큰 서명 키는 **deploy/.env에만** 둔다. 비면 공개 API가 꺼진다
+      WF_API_JWT_SECRET: ${WF_API_JWT_SECRET:-}
     volumes:
       # 첨부는 컨테이너 밖에 남아야 한다. 백업 대상이기도 하다 (CLAUDE.md 8.3절)
       - attachments:/data/attachments
@@ -112,13 +105,16 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      # `setup` profile이 켜져 있으면(COMPOSE_PROFILES=setup) 표 만들기·첫 계정이 끝난 뒤에 뜬다. 꺼져 있으면 기다리지 않는다
+      setup:
+        condition: service_completed_successfully
+        required: false
     expose:
       - "3000"
-    restart: unless-stopped
 
   # 마이그레이션·시드·월간 작업·첨부 백업 (P13 D.2·D.3). **`up`으로는 뜨지 않는다**(profile) — `run --rm tools …`로 한 번씩 돈다.
   # 같은 이미지, 소유 계정 접속, 첨부 볼륨. 앱 계정과 권한을 만드는 것도 여기서의 마이그레이션이다
-  tools:
+  tools: &tools-base
     image: ${WF_APP_IMAGE:-workfluence-app:latest}
     profiles: ["tools"]
     logging: *logging
@@ -154,9 +150,38 @@ services:
         condition: service_healthy
     restart: "no"
 
+  # **한 번에 띄우기** — `COMPOSE_PROFILES=setup`이면 `docker compose up -d` 한 번에 표 만들기(앱 계정·권한 포함)와 첫 계정을 하고 앱이 뜬다.
+  # 둘 다 멱등이라 다시 `up` 해도 된다. 운영(폐쇄망)은 이 profile을 켜지 않는다 — 마이그레이션은 명시적 단계다(CLAUDE.md 6절)
+  # `extends`는 profile을 **더해서** `tools` profile에도 걸리게 한다 — YAML 병합(`<<`)은 적은 키로 **바꾼다**
+  setup:
+    <<: *tools-base
+    profiles: ["setup"]
+    command: ["sh", "-c", "node dist/db/migrate.js && node dist/db/seed.js"]
+
+  # 인증서가 없으면 자체 서명 인증서를 만든다(`setup` profile만). 있으면 건드리지 않는다 — 운영의 인증서는 사람이 둔다
+  certs:
+    image: postgres:17
+    profiles: ["setup"]
+    logging: *logging
+    environment:
+      # 인증서의 이름 — 접속할 주소(도메인·IP)를 모두 SAN에 넣는다. 바꾸면 certs/의 두 파일을 지우고 다시 up 한다
+      TLS_CN: ${TLS_CN:-localhost}
+      TLS_SAN: ${TLS_SAN:-DNS:localhost,IP:127.0.0.1}
+    user: root
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        if [ -s /certs/cert.pem ] && [ -s /certs/key.pem ]; then echo "[certs] 있다 — 그대로 쓴다"; exit 0; fi;
+        openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=$${TLS_CN}"
+        -addext "subjectAltName=$${TLS_SAN}"
+        -keyout /certs/key.pem -out /certs/cert.pem && chmod 600 /certs/key.pem && echo "[certs] 자체 서명 인증서를 만들었다"
+    volumes:
+      - ./certs:/certs
+    restart: "no"
+
   nginx:
     image: nginx:1.27-alpine
-    container_name: workfluence-nginx
+    container_name: ${COMPOSE_PROJECT_NAME:-workfluence}-nginx
     logging: *logging
     ports:
       - "${WF_HTTPS_PORT:-8443}:443"
@@ -164,8 +189,12 @@ services:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
       - ./certs:/etc/nginx/certs:ro
     depends_on:
-      - api
-    restart: unless-stopped
+      api:
+        condition: service_started
+      # `setup` profile이면 인증서가 없을 때 자체 서명 인증서를 먼저 만든다
+      certs:
+        condition: service_completed_successfully
+        required: false
     # nginx만 헬스체크가 없었다 (CLAUDE.md 8.3절 "모든 서비스 ... 헬스체크").
     # TLS 종단이 여기라 **자기 자신에게 https로 물어본다** — 인증서가 만료·오배치되면
     # 여기서 먼저 드러난다. 자가서명이라 `-k`가 필요하다

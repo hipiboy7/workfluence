@@ -455,6 +455,95 @@ export const llmMessages = pgTable(
   (t) => [index('llm_messages_conversation_idx').on(t.conversationId, t.seq)],
 );
 
+/**
+ * 공개 API 토큰 (docs/spinoff/public-api 계획서 4.1절 · `0014_api_tokens`). `id`가 JWT의 `jti`다. **토큰 값은 두지 않는다** — 서명으로 검증하고 이 행으로
+ * 폐기·만료를 본다. 폐기는 행을 지우지 않고 `revokedAt`·`revokedReason`을 채운다
+ */
+export const apiTokens = pgTable(
+  'api_tokens',
+  {
+    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    scopes: text('scopes').array().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    revokedReason: text('revoked_reason'),
+  },
+  (t) => [index('api_tokens_user_idx').on(t.userId, t.createdAt)],
+);
+
+/** 채팅 방 (P21_설계서_Chat D절 · `0015_chat`). 1:1(`direct`)은 이름이 없고 여럿(`group`)은 이름이 있다. `lastSeq`는 새 메시지의 번호를 매기는 곳이다(행 잠금) */
+export const chatRooms = pgTable('chat_rooms', {
+  id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+  kind: text('kind').notNull(),
+  name: text('name'),
+  createdBy: uuid('created_by')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  lastSeq: bigint('last_seq', { mode: 'number' }).notNull().default(0),
+  lastMessageAt: timestamp('last_message_at', { withTimezone: true }),
+});
+
+export const chatMembers = pgTable(
+  'chat_members',
+  {
+    roomId: uuid('room_id')
+      .notNull()
+      .references(() => chatRooms.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    joinedAt: timestamp('joined_at', { withTimezone: true }).notNull().defaultNow(),
+    lastReadSeq: bigint('last_read_seq', { mode: 'number' }).notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.roomId, t.userId] }), index('chat_members_user_idx').on(t.userId)],
+);
+
+/** 1:1 방의 쌍 — `userA < userB`로 줄여 둔다(순서와 무관하게 하나) */
+export const chatDirectPairs = pgTable(
+  'chat_direct_pairs',
+  {
+    userA: uuid('user_a')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    userB: uuid('user_b')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    roomId: uuid('room_id')
+      .notNull()
+      .unique()
+      .references(() => chatRooms.id, { onDelete: 'cascade' }),
+  },
+  (t) => [primaryKey({ columns: [t.userA, t.userB] })],
+);
+
+/** 채팅 메시지 — 고쳐 쓰지도 지우지도 않는 모양이다(보류 39). 방 안의 차례는 `seq`다 */
+export const chatMessages = pgTable(
+  'chat_messages',
+  {
+    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    roomId: uuid('room_id')
+      .notNull()
+      .references(() => chatRooms.id, { onDelete: 'cascade' }),
+    seq: bigint('seq', { mode: 'number' }).notNull(),
+    senderId: uuid('sender_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    body: text('body').notNull(),
+    /** `user`는 사람이 보낸 것, `join`·`leave`는 시스템이 넣은 안내 줄이다(`0016_chat_notices`) */
+    kind: text('kind').notNull().default('user'),
+    clientMsgId: text('client_msg_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [unique('chat_messages_seq_uq').on(t.roomId, t.seq), unique('chat_messages_client_uq').on(t.roomId, t.senderId, t.clientMsgId)],
+);
+
 export type AttachmentRow = typeof attachments.$inferSelect;
 export type CommentRow = typeof comments.$inferSelect;
 export type SpaceRow = typeof spaces.$inferSelect;
@@ -468,6 +557,7 @@ export type AuditEventRow = typeof auditEvents.$inferSelect;
 export type SettingRow = typeof settings.$inferSelect;
 export type NotificationRow = typeof notifications.$inferSelect;
 export type PasswordResetTokenRow = typeof passwordResetTokens.$inferSelect;
+export type ApiTokenRowDb = typeof apiTokens.$inferSelect;
 export type PageRealtimeRow = typeof pageRealtime.$inferSelect;
 export type PageTemplateRow = typeof pageTemplates.$inferSelect;
 export type LlmProviderRow = typeof llmProviders.$inferSelect;

@@ -1,6 +1,9 @@
 import type { DocDiff } from './diff';
 import { z } from 'zod';
 import {
+  API_TOKEN_LIMITS,
+  API_TOKEN_SCOPES,
+  type ApiTokenScope,
   ASSIGNABLE_MEMBER_ROLES,
   CATEGORY_NAME_MAX,
   COLLAB_LIMITS,
@@ -18,6 +21,7 @@ import {
   USER_STATUSES,
   type NotificationKind,
 } from './constants';
+import { normalizeScopes } from './api-token';
 import { validateDocument, type DocNode } from './document';
 import { normalizeLlmBaseUrl, type LlmStreamStatus } from './llm';
 import { DELEGABLE_ACTIONS, type CategoryAccess, type DelegableAction, type SpaceAccess } from './permissions';
@@ -412,6 +416,7 @@ export type SpaceView = {
   categoryName: string | null;
   createdBy: string;
   createdByUsername: string;
+  createdByName: string;
   memberCount: number;
   myRole: (typeof SPACE_MEMBER_ROLES)[number] | null;
   access: SpaceAccess;
@@ -518,6 +523,8 @@ export type CommentView = {
   body: DocNode;
   createdBy: string;
   createdByName: string;
+  /** 쓴 사람의 아이디 — 공개 API가 싣는다(F-023). 지워진 사용자면 빈 글 */
+  createdByUsername: string;
   createdAt: string;
   updatedAt: string;
   /** 지울 수 있는지. 화면이 규칙을 다시 구현하지 않게 서버가 판정해 내려 준다 */
@@ -688,4 +695,27 @@ export type LlmConversationView = LlmConversationSummary & { systemPrompt: strin
 export type LlmConversationList = {
   items: LlmConversationSummary[];
   limits: { retentionDays: number; conversationMax: number; pinnedMax: number };
+};
+
+/** API 토큰 발급 (docs/spinoff/public-api 계획서 4.1절). 날 수의 운영 상한은 서버가 `resolveTokenExpiry`로 다시 본다 — 여기는 설계 상한까지 */
+export const createApiTokenDto = z.object({
+  name: z.string().trim().min(1).max(API_TOKEN_LIMITS.nameMaxChars),
+  scopes: z
+    .array(z.enum(API_TOKEN_SCOPES))
+    .min(1)
+    .transform((s) => normalizeScopes(s)),
+  expiresInDays: z.number().int().min(1).max(API_TOKEN_LIMITS.maxDays).optional(),
+});
+export type CreateApiTokenDto = z.infer<typeof createApiTokenDto>;
+
+/** API 토큰 목록·발급 응답. **값은 싣지 않는다** — 발급 응답의 `token` 하나만 값이고 다시 보이지 않는다 */
+export type ApiTokenView = {
+  id: string;
+  name: string;
+  scopes: ApiTokenScope[];
+  status: 'active' | 'revoked' | 'expired';
+  createdAt: string;
+  expiresAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
 };

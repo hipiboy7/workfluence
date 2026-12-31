@@ -7,6 +7,7 @@ import { AttachmentsModule } from './attachments/attachments.module';
 import { AuditModule } from './audit/audit.module';
 import { AuthModule } from './auth/auth.module';
 import { CsrfGuard } from './auth/auth.guard';
+import { ChatModule } from './chat/chat.module';
 import { CommentsModule } from './comments/comments.module';
 import { MailModule } from './mail/mail.module';
 import { NotificationsModule } from './notifications/notifications.module';
@@ -15,6 +16,7 @@ import { RevocationModule } from './common/revocation.bus';
 import { DbModule } from './db/db.module';
 import { HealthController } from './health/health.controller';
 import { LabelsModule } from './labels/labels.module';
+import { ApiTokensModule } from './api-tokens/api-tokens.module';
 import { LlmModule } from './llm/llm.module';
 import { TemplatesModule } from './templates/templates.module';
 import { PagesModule } from './pages/pages.module';
@@ -23,6 +25,7 @@ import { SettingsModule } from './settings/settings.module';
 import { SpacesModule } from './spaces/spaces.module';
 import { TrashModule } from './trash/trash.module';
 import { UsersModule } from './users/users.module';
+import { V1Module } from './v1/v1.module';
 
 // SPA 정적 서빙 여부는 모듈 구성 시점에 알아야 하므로 같은 로더를 한 번 더 호출한다 (순수 함수라 결과가 같다)
 const env = loadEnv();
@@ -73,6 +76,11 @@ function resolveWebDist(): string {
     TemplatesModule,
     // Phase 10 — 사내 LLM 질문 (P10_설계서_Llm)
     LlmModule,
+    ChatModule,
+    // 공개 API 토큰 (docs/spinoff/public-api)
+    ApiTokensModule,
+    // 공개 API v1 — 지금은 페이지 (docs/spinoff/public-api 설계서)
+    V1Module,
     ...(env.WF_SERVE_WEB
       ? [
           ServeStaticModule.forRoot({

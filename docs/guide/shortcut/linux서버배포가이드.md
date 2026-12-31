@@ -79,7 +79,7 @@ export NODE_USE_ENV_PROXY=1
 | 3 | 빌드한 커밋과 **이미지 크기** | 5절 | **400MB 이하** |
 | 4 | **기동 시간** | 7절 | **30초 이내** |
 | 5 | **헬스체크 응답 원문** | 8절 | `{"status":"ok","db":"ok",...}` |
-| 6 | 재시작 정책 (재부팅 실측은 소유자 합의 후) | 11절 | `unless-stopped` + 도커 `enabled` |
+| 6 | 재부팅 뒤 기동 — 수동(`restart` 옵션 없음) | 11절 | 재시작 정책 `no` + 도커 `enabled` + `up -d` |
 | 7 | 묶음의 `MANIFEST.txt`, 검사 결과, tar 크기 | 12절 | `[verify] 통과` |
 
 ## 3. 받아서 준비한다
@@ -197,13 +197,30 @@ grep -q '^WF_PG_APP_PASSWORD=.' deploy/.env || echo "WF_PG_APP_PASSWORD=$(openss
 
 `deploy/.env`는 커밋하지 않는다. 저장소의 `.gitignore`가 이미 막고 있다 (`git check-ignore -v deploy/.env`로 확인된다).
 
+## 4-1. 같은 서버에 내 스택을 따로, 한 번에 띄운다
+
+이 서버는 공유 인스턴스다. `deploy/compose.yml`의 기본 이름(`workfluence-*`, 볼륨 `deploy_*`, 이미지 `workfluence-app:latest`, 포트 8443)을 그대로 쓰면 **남이 띄운 같은 스택을 잡는다.** 내 `deploy/.env`에 넷을 더한다.
+
+```
+COMPOSE_PROJECT_NAME=<내 이름>-workfluence
+COMPOSE_PROFILES=setup
+WF_HTTPS_PORT=<비어 있는 포트>
+WF_APP_IMAGE=<내 이름>-workfluence-app:latest
+TLS_CN=<접속 도메인>
+TLS_SAN=DNS:<접속 도메인>,DNS:localhost,IP:127.0.0.1,IP:<서버 IP>
+```
+
+`TLS_CN`·`TLS_SAN`은 자체 서명 인증서에 넣을 이름이다 — 접속할 도메인과 IP를 모두 넣는다. 바꾸면 deploy 아래 certs 디렉토리의 두 파일(`cert.pem`·`key.pem`)을 지우고 다시 `up -d` 한 뒤 nginx를 다시 시작한다. 도메인은 접속하는 쪽의 hosts(또는 사내 DNS)에 서버 IP로 등록한다. 셸에 사내 프록시 설정이 있으면 그 도메인을 `NO_PROXY`에 더한다 — 아니면 요청이 프록시로 가서 닿지 않는다.
+
+그다음 `deploy/build.sh`로 이미지를 만들고(위 이름으로 태그한다) `deploy` 디렉토리에서 `docker compose up -d` 하나면 된다 — `setup` profile이 표 만들기(앱 계정·권한 포함)와 첫 계정을, `certs`가 인증서가 없을 때 자체 서명 인증서를 만든 뒤 앱과 nginx가 뜬다. 둘 다 멱등이다. **폐쇄망 운영에서는 `COMPOSE_PROFILES`를 두지 않는다** — 마이그레이션은 명시적 단계다(설치및실행가이드).
+
 ## 5. 이미지를 만든다 — 값 3
 
 ```bash
-GIT_SHA=$(git rev-parse HEAD) docker compose -f deploy/compose.yml --env-file deploy/.env build api
+deploy/build.sh
 ```
 
-**`GIT_SHA=…`를 빼지 않는다.** 이미지에 빌드한 커밋이 라벨(`org.opencontainers.image.revision`)로 붙는다. 반입 묶음을 만들 때(12절)
+**빌드는 compose가 아니라 `deploy/build.sh`가 한다**(`docker build`) — compose는 만들어 둔 이미지를 띄우기만 한다. 스크립트가 `GIT_SHA`를 넣는다. 이미지에 빌드한 커밋이 라벨(`org.opencontainers.image.revision`)로 붙는다. 반입 묶음을 만들 때(12절)
 이 라벨이 저장소의 지금 커밋과 다르면 **묶지 않는다** — 다른 커밋으로 만든 이미지를 반입하지 않게. 빼면 라벨이 `unknown`이 된다.
 
 처음 빌드는 의존성 설치까지 하므로 몇 분 걸린다. 끝나면 라벨과 크기를 본다.
@@ -322,7 +339,7 @@ docker compose -f deploy/compose.yml --env-file deploy/.env logs postgres --tail
 | 증상 | 원인 | 조치 |
 |---|---|---|
 | `WF_PG_PASSWORD를 .env에 설정` (또는 `WF_PG_APP_PASSWORD`·`WF_SESSION_SECRET`) | 환경 파일이 없거나 그 키가 비었다 | 4절을 다시 한다. `--env-file deploy/.env`를 빼먹지 않았는지, 루트 `.env`를 가리키고 있지 않은지 확인한다 |
-| 빌드가 의존성 설치에서 멈춘다 (`ETIMEDOUT`) | 프록시가 빌드 컨테이너에 전달되지 않는다 | 셸에 `HTTP_PROXY`가 있는지 본다 (1.1절). `deploy/compose.yml`의 `build.args`가 그 값을 넘기므로, 셸에 값이 있으면 그대로 다시 빌드하면 된다. 값이 없으면 서버 담당자에게 프록시 주소를 받아 셸에 넣고 빌드한다 |
+| 빌드가 의존성 설치에서 멈춘다 (`ETIMEDOUT`) | 프록시가 빌드 컨테이너에 전달되지 않는다 | 셸에 `HTTP_PROXY`가 있는지 본다 (1.1절). `deploy/build.sh`가 그 값을 넘기므로, 셸에 값이 있으면 그대로 다시 빌드하면 된다. 값이 없으면 서버 담당자에게 프록시 주소를 받아 셸에 넣고 빌드한다 |
 | 빌드 중 `no space left` | 디스크 부족 | 3.1절 순서로 좁게 비운 뒤 다시. `docker system prune`은 쓰지 않는다 |
 | `db":"unreachable"` | 데이터베이스가 안 떴거나 앱 계정으로 붙지 못한다 | `docker compose ps`로 postgres가 healthy인지, 로그에 디스크 오류가 없는지 본다. 앱 로그에 `28P01 … "workfluence_app"`이면 6절의 표 만들기를 앱보다 먼저 하지 않았거나 `WF_PG_APP_PASSWORD`를 바꾸고 표 만들기를 다시 치지 않았다 — 6절의 `migrate.js`를 치고 `up -d api` ([장애대응](../장애대응가이드.md) 7.31절) |
 | 화면이 500이고 앱 로그에 `permission denied` | 앱 계정에 권한이 없다 | 6절의 `migrate.js`를 다시 친다 ([장애대응](../장애대응가이드.md) 7.30절) |
@@ -333,13 +350,11 @@ docker compose -f deploy/compose.yml --env-file deploy/.env logs postgres --tail
 
 더 자세한 것은 [`docs/guide/장애대응가이드.md`](../장애대응가이드.md)에 있다.
 
-## 11. 재부팅 후 자동 기동 — 값 6
+## 11. 재부팅 뒤 기동은 수동이다 — 값 6
 
-**이 서버를 혼자 쓰지 않으면 재부팅하지 않는다.** 다른 프로젝트가 돌고 있으면 그쪽 서비스가 함께 내려간다. 그래서 두 단계로 나눈다.
+**`compose.yml`에 `restart` 옵션을 두지 않았다**(사용자 결정 2026-10-12). 서버를 다시 켜면 컨테이너는 저절로 뜨지 않고, 사람이 `docker compose up -d`로 올린다. **이 서버를 혼자 쓰지 않으면 재부팅하지 않는다** — 다른 프로젝트가 돌고 있으면 그쪽 서비스가 함께 내려간다. 그래서 두 단계로 나눈다.
 
 ### 11.1 재부팅 없이 확인하는 것 (지금 한다)
-
-재시작 정책이 실제로 붙어 있는지 본다. 컨테이너가 죽거나 호스트가 재부팅될 때 도커가 다시 띄우는 근거는 이 값이다.
 
 ```bash
 docker inspect -f '{{.Name}} restart={{.HostConfig.RestartPolicy.Name}}' workfluence-api workfluence-postgres
@@ -348,23 +363,22 @@ systemctl is-enabled docker
 
 | 나와야 하는 것 | 뜻 |
 |---|---|
-| `restart=unless-stopped` 둘 다 | 컨테이너 쪽 준비는 됐다 (nginx를 띄웠으면 `workfluence-nginx`도 넣어 본다) |
-| `enabled` | 도커 데몬이 부팅 시 올라온다 |
+| `restart=no` 둘 다 | 옵션이 빠져 있다 — 재부팅·죽음 뒤에 저절로 뜨지 않는다(의도한 것이다). `unless-stopped`가 나오면 옛 compose로 만든 컨테이너다 — `up -d`로 다시 만든다 |
+| `enabled` | 도커 데몬은 부팅 시 올라온다(컨테이너는 아니다) |
 
-둘 다 맞으면 **값 6은 "정책 확인, 실제 재부팅은 미실시"**로 적는다. 하나라도 다르면 그 값을 그대로 적는다.
+둘 다 맞으면 **값 6은 "수동 기동 — 정책 `no` 확인, 실제 재부팅은 미실시"**로 적는다.
 
 ### 11.2 실제로 재부팅해 보는 것 (서버 소유자와 합의한 뒤)
 
-정책이 붙어 있어도 실제로 올라오는지는 해 봐야 안다. **설정만 보고 넘기면 정작 필요한 날에 안 올라온다.** 다만 공유 서버에서는 남의 서비스까지 내려가므로 합의가 먼저다.
-
-합의가 됐으면 재부팅한 뒤 사람 손을 대지 않고 상태를 본다.
+공유 서버에서는 남의 서비스까지 내려가므로 합의가 먼저다. 합의가 됐으면 재부팅한 뒤 **직접 올려서** 상태를 본다.
 
 ```bash
+docker compose -f compose.yml --env-file .env up -d
 docker ps --filter name=workfluence
 docker exec workfluence-api node -e "fetch('http://127.0.0.1:3000/api/health').then(async r=>console.log(r.status, await r.text()))"
 ```
 
-폐쇄망 운영 서버는 우리만 쓰므로 거기서는 반드시 실제 재부팅으로 확인한다 (`CLAUDE.md` 8.3절, 설치및실행가이드 7.1절). 이 빌드 서버에서는 **정책이 붙어 있는지**와 **정책이 실제로 되살리는지**까지 확인할 수 있다. 실제 재부팅은 공유 서버라 할 수 없다 (방법은 `P5_설계서_Release` C절).
+폐쇄망 운영 서버는 반입 당일 한 번 실제로 재부팅해 이 순서를 확인한다(설치및실행가이드 7.1절). 이 빌드 서버에서는 공유 서버라 실제 재부팅은 할 수 없다.
 
 ## 12. 반입 묶음을 만든다 — 값 7
 

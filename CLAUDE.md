@@ -24,6 +24,7 @@
 ### 0.1 무엇을 만드는가
 
 - 스페이스 → 계층 페이지 → WYSIWYG 편집·버전 이력·검색·첨부·댓글·라벨, 스페이스·페이지 권한, 관리 콘솔, 감사로그.
+- 채팅 (Phase 21) — 새 메뉴에서 방(1:1·여럿)을 만들어 주고받고, 새 메시지는 WebSocket으로 그 자리에서 온다. 사람 없이 도는 클라이언트(AI 에이전트)가 API 토큰으로 같은 방에 접속한다. 메시지의 보존·삭제·감사는 정하지 않았다(보류 39).
 - 사내 LLM 질문 (Phase 10) — 시스템 관리자가 등록한 사내 LLM(vLLM)에 메뉴에서 묻는다. 서버만 LLM을 부르고 대화는 기간·개수만큼 남는다.
 - 사용자 약 **300명**, 동시 세션은 수십 수준. 단일 앱 서버 + PostgreSQL 1대. **이중화는 하지 않는다** (보류 6 닫음 2026-09-22, 실측 근거).
 - 실시간 동시 편집이 **편집의 기본 경로**다 (Phase 6, 2026-09-22). REST 저장과 기준 버전 불일치 409는 남아 있고, `WF_COLLAB_ENABLED=false`로 끄면 그쪽만 남는다.
@@ -87,6 +88,7 @@ Phase는 **기능 수직 슬라이스**(DB → API → UI)다. 각 Phase가 끝�
 | 18 | 사내 메일 API 설정 (F-012) | 설치및실행가이드만 보고 사내 메일 API의 주소(필요하면 인증 헤더)를 `.env`에 적고 **시험 명령으로 한 통 보내면 닿는다.** 켜면 멘션이 그 API로 메일이 된다. 평문·마크다운을 설정으로 고르고, 설정이 틀리면 앱이 뜨지 않고 그 까닭을 말한다 |
 | 19 | 비밀번호를 잊었을 때 두 길 · 편집기 서식 단추 줄 (F-011 · F-013) | 로그인 화면의 비밀번호 찾기에서 **표시 이름과 email**을 적고 **내 email로 재설정 링크**를 받아 새 비밀번호를 정하거나(member·admin — root는 빠진다), **관리자에게 초기화를 요청**한다. email이 기억나지 않으면 **"이메일이 기억이 안나시나요?"**로 시스템 관리자의 알림에 확인 요청이 간다. 맞지 않아도 같은 답이다. 편집 화면의 본문 칸 위에 **서식 단추 줄**(제목·굵게·목록·인용·코드·링크·표·되돌리기)이, 댓글 칸 위에 짧은 줄이 있고 실시간 편집에서도 저장된다 |
 | 20 | RHEL 9에 반입 — 필요한 파일만 (F-014) | 설치및실행가이드의 맨 앞 목록대로 **반입 묶음(서버에 Docker가 없으면 Docker 묶음도)만** 들고 가, RHEL 9 서버에서 적힌 그대로 하면 root로 로그인된다. Docker가 없으면 묶음의 RPM을 서명부터 확인하고 들이며, SELinux를 끄지 않고, 밖으로 열리는 포트는 접속 포트 하나다 |
+| 21 | 채팅과 headless 접속 (F-016 · 보류 39) | 새 메뉴 "채팅"에서 사람이 방(1:1·여럿)을 만들고 메시지를 주고받는다. **사람 없이 도는 클라이언트(AI 에이전트 등)가 API 토큰으로 같은 방에 WebSocket으로 접속해** 새 메시지를 받고 답한다. 토큰이 죽거나 세션이 끊기면 그 연결이 그 자리에서 끊긴다. 보존·삭제·감사는 하지 않는다(보류 39) |
 
 인수 기준의 단일 출처는 `docs/scope-definition.md` 5절이다.
 
@@ -161,6 +163,7 @@ Phase는 **기능 수직 슬라이스**(DB → API → UI)다. 각 Phase가 끝�
 | 36 | **만든 사람은 Crew와 무관하게 주인이다** — 팀 공간의 주인(`isOwner`)은 만든 사람이거나 Crew의 owner다. 지금은 owner 자리를 줄 길이 없어 드러나지 않는다 — 넣기·자리 바꾸기가 받는 역할은 editor·viewer뿐이고(`ASSIGNABLE_MEMBER_ROLES`), owner는 공간을 만들 때 만든 사람 하나이며, 하나뿐인 owner는 빼거나 내릴 수 없다(P2 FR-312). owner 자리를 주는 길이 생기면 빠지거나 내려간 만든 사람이 읽지 못해도 중지·다시 쓰기를 하고 Crew가 한 명이면 휴지통으로 보낸다(상태 바꾸기·지우기는 읽지 못해도 판정한다 — P15 D.3). 내려간 만든 사람은 Crew를 다시 바꾼다 | owner 자리를 주는 길(역할 목록에 owner, 주인 넘기기)을 만드는 Phase | 그때 정한다 — (가) 팀 공간의 주인은 Crew의 owner뿐(`isOwner`에서 팀의 `createdBy`를 뺀다) (나) 만든 사람은 빼거나 내릴 수 없다(서버가 거절). A등급 시험으로 "빠진 만든 사람의 중지·지우기는 404"를 보고, 0012의 채우기(만든 사람을 주인으로 쳤다)와 사용자가이드 2.3절을 같이 본다. 처음 판은 이것을 지금 사용자에게 묻는 결정으로 적었다 — 지금의 API로는 그 상태를 만들 수 없다(좁은 재점검) | `P16_설계서_Crew` L → 그 일을 하는 Phase 설계서 |
 | 37 | **비밀번호가 바뀐 뒤의 세션을 구조로 막을까** — 로그인은 세션 행을 응답 끝에 줄 밖에서 한 번 더 쓴다(P13 D.4). 비밀번호 변경과 메일 링크 재설정(Phase 19 — 병합 전 보안 검토 1)은 줄 안에서 argon2가 그 쓰기보다 늦게 세션을 지우게 하는 **시간 차**로 막는다. 관리자 초기화는 줄 밖이지만 변경 강제라 되살아난 세션이 쓸 수 없다 | 비밀번호를 바꾸는 새 길을 더하는 Phase, argon2 없이 세션을 지우는 길이 생길 때, 또는 "비밀번호를 바꿨는데 다른 곳의 로그인이 남았다"가 보고될 때 | 세션에 로그인 때의 비밀번호 표시(`passwordMark`)를 싣고 가드·실시간 편집 연결이 지금 해시의 것과 견준다(맞지 않으면 401 — 행 지우기의 순서에 기대지 않는다). 시험: 줄 밖에서 늦게 쓴 세션 행을 흉내 내 재설정·변경·초기화 뒤에 그 세션이 401인지 본다. 올리는 날 옛 세션은 한 번 로그아웃된다 | 그 일을 하는 Phase 설계서 (`P19_설계서_Recovery` FR-2006 · `P13_설계서_Readiness` D.4) |
 | 38 | **빈 RHEL 9에 Docker 묶음을 까는 것** — Phase 20은 Docker가 이미 있는 개발 서버에서 지문·서명·충돌 검사와, 그 서버의 RPM DB 사본(Docker 거래를 되돌린 것)에서의 의존 계산, RHEL 9.6과 같은 UBI 9.6 컨테이너에서의 설치(서명 관문 포함 — 데몬은 켜 보지 못했다)까지만 했다. firewalld가 켜진 서버에서 Docker가 연 포트가 거르지 않고 닿는지도 보지 못했다(firewalld의 소스와 Docker의 동작으로 판단했다) | Docker가 없는 RHEL 9 서버에 처음 반입하는 날 | 설치및실행가이드 0.3절을 적힌 그대로 하고 적는다 — `cat /etc/redhat-release`, dnf의 거래표(`Installing`에 무엇이 있었나, `deps/`를 넣었나), `docker version`의 서버 판, `systemctl is-enabled docker`, `grep '^docker:' /etc/group`. firewalld가 켜져 있으면 다른 PC에서 접속되는지. 모자란 부품이 `deps/` 밖이면 그 이름과 부 버전을 적고 `DOCKER_BUNDLE_RPMS`에 더할지 정한다. **모의 통과는 완료가 아니다** (9.1절과 같은 판단) | `P20_검증기록_Install` 갱신 |
+| 39 | **채팅 메시지의 보존·삭제·감사** — Phase 21은 메시지를 지우지 않고 보존 기간도 감사 기록도 두지 않는다(사용자 결정 2026-10-12: "4번은 나중에"). 관리자도 남의 방을 읽는 경로가 없다 | 사내 보안 검토가 채팅의 보존·감사를 물을 때, 또는 방·메시지가 쌓여 정리가 필요할 때 | 보존 기간(방별·전체)·삭제(되살리기 없음?)·관리자 열람·감사 대상(내용 없이 누가·어느 방·크기)을 사용자와 정하고, 앱 DB 계정에 `chat_messages` UPDATE·DELETE를 줄지 본다. 정한 뒤 `chat.purge` 같은 월간 작업을 compose `tools`에 더한다 | `P21_설계서_Chat` F |
 
 **확인 필요 (사용자 답변 대기)**
 
@@ -319,6 +322,7 @@ Phase는 **기능 수직 슬라이스**(DB → API → UI)다. 각 Phase가 끝�
 | 삭제 | soft delete + 휴지통. 물리 삭제는 보존 기간 뒤 배치로, 감사로그에 남김 |
 | 첨부 | 내용 해시(SHA-256)로 저장, 원본 파일명은 메타데이터. MIME·확장자 화이트리스트, 크기 상한 |
 | 감사로그 | `audit_events` **append-only** (앱 DB 계정에 SELECT·INSERT만 부여 + 트리거 — Phase 13부터 앱이 그 계정으로 붙는다). 대상: 인증 성공·실패, 권한 변경, 스페이스·페이지·첨부·댓글·라벨의 생성·수정·삭제·이동·복원, 첨부 다운로드, 휴지통 물리 삭제, 정책값 변경, 관리자 작업, 페이지 HTML 내보내기, 템플릿 변경, 실시간 편집의 자동 저장, 메일 발송 성공·실패, 실시간 편집에서 관문이 받지 않은 변경, 사내 LLM의 등록·삭제, LLM 질문(**내용 없이** — 누가·어느 LLM·크기·결과), 보존 기간이 지난 LLM 대화의 정리, 비밀번호를 잊었을 때의 요청(관리자 초기화 요청·메일 재설정 요청·링크로 새 비밀번호 정함·email 확인 요청 — 맞든 틀리든, Phase 19). 종류의 단일 출처는 `packages/shared/src/constants.ts`의 `AUDIT_ACTIONS`다. **양이 많은 것만 감사 기록 단계로 끈다**(Phase 17 — 운영 설정 `auditLevel`, 시스템 관리자만): 2는 실시간 편집의 자동 저장을, 1은 거기에 첨부 다운로드·HTML 내보내기·메일 발송 성공·LLM 질문을 뺀다. 나머지는 단계와 무관하게 늘 남는다 — 빠지는 목록의 단일 출처는 `packages/shared/src/policy.ts`의 `AUDIT_MIN_LEVEL`이다 |
+| 채팅 메시지 | 방 참여자만 읽고 쓴다 (Phase 21). **고치지도 지우지도 않는 모양**이고 보존 기간·삭제·감사 기록은 정하지 않았다(보류 39) — 관리자도 남의 방을 읽을 길이 없다. 본문은 평문이다(HTML로 그리지 않는다). 쓰기는 `ChatService.send` 한 곳이고 보내기 한도는 사용자마다다 |
 | LLM 대화 | 사용자별 (Phase 10). 고정하지 않은 대화는 마지막 사용 뒤 N일, 사람마다 M개(고정 K개 포함)까지 — 세 값은 운영 설정이다. **지우면 되살리기가 없다** — 휴지통 밖이다(사용자가 정한 보존 규칙이다). 앱이 한 시간마다 만료된 것을 지운다. 관리자도 남의 대화를 볼 경로가 없다 |
 | 시각 | DB는 UTC `timestamptz`. 표시만 KST |
 | 이름 정렬 | `apps/api/src/db/order.ts`의 `byName`(`COLLATE "C"` — 한글은 가나다 순)으로 한다. **DB의 기본 정렬에 맡기지 않는다** — 운영 DB(postgres:17)의 기본 정렬 `en_US.utf8`은 한글을 가나다 순으로 두지 않고, 개발 DB는 `C`라 그 차이가 보이지 않는다 (T-046) |
@@ -332,7 +336,7 @@ Phase는 **기능 수직 슬라이스**(DB → API → UI)다. 각 Phase가 끝�
 | 영역 | 규칙 |
 |---|---|
 | 외부 자원 | 런타임에 인터넷 자원을 **하나도** 참조하지 않는다. 폰트·아이콘·Swagger UI 자산 전부 번들. CI에서 빌드 산출물의 외부 URL 참조를 검사한다 |
-| 세션 | 서버측 세션(PG). 쿠키 `HttpOnly; Secure; SameSite=Lax`. 유휴 30분 · 절대 12시간 기본. 로그아웃·비밀번호 변경(메일 링크로 새로 정할 때도 — Phase 19)·관리자 강제 종료·정지 시 서버측 파기. **화면이 주기로 보내는 요청은 세션을 늘리지 않는다** — 배경 표시(`BACKGROUND_HEADER`)를 붙이고 서버는 그 요청으로 만료를 밀지 않는다(`apps/api/src/auth/session-middleware.ts`, Phase 17 — 알림 수를 30초마다 묻는 것이 유휴 만료를 없앴다) |
+| 세션 | 서버측 세션(PG). 쿠키 `HttpOnly; Secure; SameSite=Lax`. 유휴 30분 · 절대 12시간 기본. 로그아웃·비밀번호 변경(메일 링크로 새로 정할 때도 — Phase 19)·관리자 강제 종료·정지 시 서버측 파기 — 열린 편집·채팅 연결도 그 자리에서 끊긴다. **화면이 주기로 보내는 요청은 세션을 늘리지 않는다** — 배경 표시(`BACKGROUND_HEADER`)를 붙이고 서버는 그 요청으로 만료를 밀지 않는다(`apps/api/src/auth/session-middleware.ts`, Phase 17 — 알림 수를 30초마다 묻는 것이 유휴 만료를 없앴다) |
 | CSRF | SameSite + 상태 변경 요청에 커스텀 헤더 요구. **화면은 경로에 `.`·`..` 조각이 든 API 요청을 보내지 않고**(`apps/web/src/api.ts`), **주소의 id가 식별자 모양일 때만 그 화면을 그린다**(`apps/web/src/components/RequireUuidParam.tsx`) — 주소의 id(`%2F`가 풀려 들어온다)로 다른 API를 부르게 하면 연 사람의 세션과 헤더로 나간다(Phase 10 보안 검토·종료 루틴) |
 | 로컬 계정 | argon2id. 기본 정책 **8자 이상, 영문 대·소문자·숫자·특수 중 2종** (사용자 결정 2026-09-15). 5회 실패 시 15분 잠금. 로그인·가입·계정 복구·비밀번호 변경은 IP별 rate limit(값은 `RATE_LIMITS`). **비밀번호를 잊으면 두 길이다**(Phase 19) — 관리자에게 초기화 요청, 또는 **그 계정의 email로 재설정 링크**(30분·한 번·한 계정에 5분에 한 통, 서버에는 값의 해시만, 비밀번호가 어느 길로든 바뀌거나 정지하면 죽는다). 링크는 root·사내 계정·승인 대기·정지에는 보내지 않고(`canResetPasswordByMail`), 쓰면 세션과 편집 연결을 끊는다. 두 길 모두 표시 이름+email이고 맞든 틀리든 같은 응답이다. 운영 설정 `passwordResetMail`로 끄면 이미 보낸 링크도 막힌다 |
 | 계정 생명주기 | 가입 요청 → `승인 대기` → 관리자 승인 → `활성`. 관리자가 `정지`하면 로그인하지 못하고 세션·편집 연결이 그 자리에서 끊긴다 — 내용·Crew 소속·감사는 남고, 풀면 `활성`으로(Phase 13 — 퇴사자 처리). 임시 비밀번호는 화면에 1회 표시, 다음 로그인에서 변경 강제. ID 찾기는 email과 이름이 일치할 때 **마스킹된 ID만** (계정 열거 방지) |
@@ -340,11 +344,11 @@ Phase는 **기능 수직 슬라이스**(DB → API → UI)다. 각 Phase가 끝�
 | 권한 | 기본 거부. 모든 엔드포인트에 가드. 가드는 판정하지 않고 데이터를 모아 공유 함수에 넘긴다 |
 | 입력 | 모든 요청 본문·쿼리는 zod 검증. 식별자(uuid)는 경계에서 소문자로 맞춘다(`idSchema`·`parseId`) — 안쪽의 JS 비교·잠금 이름은 소문자만 본다(P14). 문서는 JSON만. 링크는 `http(s)`·내부 경로만, 이미지 출처는 내부 첨부 URL만. **실시간 편집의 변경도 적용하기 전에 같은 허용 목록으로 본다** — 어긋나면 받지 않고 끊는다(P9 관문). 편집기 스키마와 허용 목록은 대조 테스트로 같게 둔다 |
 | 응답 헤더 | CSP(`default-src 'self'` 기준), `X-Content-Type-Options`, `frame-ancestors 'none'`, HSTS. HTML·API는 `Cache-Control: no-store`, **해시 파일명 정적 자산은 immutable 캐시 허용** |
-| 로그 | 비밀번호·토큰·세션 ID·문서 본문·**LLM 질문과 답·지시문**을 로그에 남기지 않는다. 사용자는 불투명 ID로. **오류는 `errorText`로 적는다**(`apps/api/src/common/error-text.ts`) — DB 오류는 PostgreSQL의 코드·문장만 싣고, 문장이 값을 싣는 데이터 예외(SQLSTATE 22)는 따옴표 안을 가린다(실제 PostgreSQL로 시험). drizzle의 오류 문장에는 질의 매개변수가 들어 있고, 공통 로거가 Nest 기본 처리기로 온 것까지 같은 길로 거른다(Phase 10). LLM 서버의 거절 문장은 남의 응답이라 싣지 않고 종류와 HTTP 상태만. **로그 한 줄에는 `event` 코드**(`LOG_EVENTS`, 장애대응가이드가 그것으로 찾는다 — `verify:docs`가 대조)와 **식별자 필드**를 싣고 문장에 id를 섞지 않는다. 요청 안의 줄에는 요청 번호(`requestId`)가 실린다 — nginx 로그·감사 행과 같은 값이다. **실패는 구조화해 남긴다** — 바깥·입력 탓(LLM 서버·메일 API·사내 IdP)은 `warn`, 우리 쪽 결함은 `error`. 접근 로그·nginx 로그에 질의 문자열(검색어)을 싣지 않는다. 로그는 compose가 순환한다(Phase 11) |
+| 로그 | 비밀번호·토큰·세션 ID·문서 본문·**LLM 질문과 답·지시문·채팅 메시지 본문**을 로그에 남기지 않는다. 사용자는 불투명 ID로. **오류는 `errorText`로 적는다**(`apps/api/src/common/error-text.ts`) — DB 오류는 PostgreSQL의 코드·문장만 싣고, 문장이 값을 싣는 데이터 예외(SQLSTATE 22)는 따옴표 안을 가린다(실제 PostgreSQL로 시험). drizzle의 오류 문장에는 질의 매개변수가 들어 있고, 공통 로거가 Nest 기본 처리기로 온 것까지 같은 길로 거른다(Phase 10). LLM 서버의 거절 문장은 남의 응답이라 싣지 않고 종류와 HTTP 상태만. **로그 한 줄에는 `event` 코드**(`LOG_EVENTS`, 장애대응가이드가 그것으로 찾는다 — `verify:docs`가 대조)와 **식별자 필드**를 싣고 문장에 id를 섞지 않는다. 요청 안의 줄에는 요청 번호(`requestId`)가 실린다 — nginx 로그·감사 행과 같은 값이다. **실패는 구조화해 남긴다** — 바깥·입력 탓(LLM 서버·메일 API·사내 IdP)은 `warn`, 우리 쪽 결함은 `error`. 접근 로그·nginx 로그에 질의 문자열(검색어)을 싣지 않는다. 로그는 compose가 순환한다(Phase 11) |
 | 사내 LLM | 등록·삭제는 root와, root가 위임한 관리자. API 키는 `WF_LLM_MASTER_KEY`로 암호화(AES-256-GCM, **행 id와 주소**를 AAD로 — 주소만 바꿔도 풀리지 않는다)해 두고 **응답·로그·감사로그에 다시 내보내지 않는다.** LLM 서버의 문장이 키를 되읊으면 가린다. 브라우저는 LLM에 가지 않고 서버만 부른다. 주소는 `http(s)`만, 사용자 정보·질의를 받지 않고 넘겨주기(redirect)를 따르지 않는다. http 주소면 등록 화면이 무엇이 평문으로 가는지 알린다. **세션을 끊으면 받던 답도 멈춘다**(실시간 편집과 같은 버스). 답은 평문으로 그린다(HTML로 그리지 않는다) |
 | TLS | 검증을 끄지 않는다. 사내 CA는 `NODE_EXTRA_CA_CERTS`로 신뢰. nginx가 종단 |
 | 의존성 | lockfile 고정(`--frozen-lockfile`). 허용 라이선스 MIT·Apache-2.0·BSD·ISC·0BSD. GPL·AGPL·SSPL·상용은 승인 없이 금지. TipTap은 npm 공개 MIT 확장만. `pnpm audit`·라이선스 검사·gitleaks를 CI 관문으로. 반입 번들에 SBOM과 라이선스 목록 포함. **Windows 체험 묶음(F-009 — 반입과 무관)** 은 사용자가 승인한 것을 더 싣는다 — Microsoft VC++ 재배포 가능 런타임(2026-09-28), GNU libiconv·libintl(LGPL — 소스는 같은 실행의 별도 결과물, 2026-09-29). PostgreSQL License·Zlib·ICU License는 허용적 라이선스로 본다(2026-09-29). 판정은 [`docs/guide/shortcut/windows시연가이드.md`](docs/guide/shortcut/windows시연가이드.md) 10.3절. **Docker 설치 묶음(F-014 — 반입, 대상에 Docker가 없을 때만)** 은 Red Hat이 서명한 RHEL 부품(`container-selinux`·`iptables-nft`·`nftables`·`libnftnl` — GPL 계열, `jansson` — MIT)을 고치지 않고 싣는다(사용자 승인 2026-09-30). 판·라이선스 목록은 묶음의 `PACKAGES.txt`, 판정은 linux서버배포가이드 12-1절 |
-| 컨테이너 | non-root, 불필요 패키지 없음, 헬스체크, `restart: unless-stopped`(늘 떠 있는 서비스 — 부를 때만 도는 `tools`는 빼고). 시크릿은 이미지에 넣지 않고 `.env`·파일 마운트로 — 빌드 문맥에도 넣지 않는다(`.dockerignore`) |
+| 컨테이너 | non-root, 불필요 패키지 없음, 헬스체크, **`restart` 옵션은 두지 않는다**(사용자 결정 2026-10-12 — 서버가 다시 켜지면 사람이 `docker compose up -d`로 올린다). 시크릿은 이미지에 넣지 않고 `.env`·파일 마운트로 — 빌드 문맥에도 넣지 않는다(`.dockerignore`) |
 
 ## 8. 실행 환경·Docker·반입
 
@@ -353,7 +357,7 @@ Phase는 **기능 수직 슬라이스**(DB → API → UI)다. 각 Phase가 끝�
 - 명령은 `pnpm` 스크립트만 (4.1절). 구현은 `tsx`라 OS가 바뀌어도 같게 동작한다.
 - 줄바꿈은 `.gitattributes`로 LF 고정. 경로 대소문자는 Linux가 구분하므로 import 경로를 파일명과 정확히 일치시킨다. lint가 잡는다.
 - 네이티브 모듈은 prebuilt 바이너리가 있는 것만. 설치 스크립트는 `pnpm-workspace.yaml`의 `allowBuilds`에 명시한 것만 실행한다.
-- **Node와 pnpm은 사용자 홈에 둔다.** 공유 서버라 시스템 전역에 깔지 않는다 — 다른 프로젝트가 쓰는 런타임을 바꿀 수 있다. Node는 빌드 이미지와 **같은 버전**(`node:24-bookworm-slim` = v24.21.0)을 `~/.local/node`에 풀고, pnpm은 corepack이 `packageManager` 핀(12.4.1)을 따라 붙인다.
+- **Node와 pnpm은 사용자 홈에 둔다.** 공유 서버라 시스템 전역에 깔지 않는다 — 다른 프로젝트가 쓰는 런타임을 바꿀 수 있다. Node는 빌드 이미지와 **같은 버전**(`node:24-bookworm-slim` = v24.21.0)을 `~/.local/node`에 풀고, pnpm은 corepack이 `packageManager` 핀(12.31.0)을 따라 붙인다.
 - **Node 기반 도구에는 `NODE_USE_ENV_PROXY=1`이 필요하다.** 이 서버는 사내 프록시 뒤인데 Node 내장 fetch(corepack·undici)는 프록시 환경변수를 **기본으로 무시한다.** `npm`은 자체 프록시 설정을 써서 되고 corepack은 안 되는 식이라 "네트워크가 되는데 왜 이것만" 으로 보인다 (T-014).
 - PostgreSQL은 **임베디드 실행**이다. `embedded-postgres`가 `.local/pgdata`에 초기화하고 기동한다. 메이저 버전은 이미지와 같게 맞추고(실측 17.10) 개발 DB와 테스트 DB를 분리한다. 서버 프로세스는 root 셸에서 기동을 거부한다.
 - **환경 파일은 둘로 나눈다. `.env`는 개발용, `deploy/.env`는 compose용이다.** 한 파일로는 안 된다 — 앱의 strict 스키마가 compose 전용 키(`WF_PG_PASSWORD`)를 모르는 키로 보고 기동을 거부하고, 반대로 compose는 앱 키를 쓰지 않는다. 개발과 빌드가 같은 호스트가 되면서 생긴 제약이다 (T-015). 둘 다 `.gitignore`가 막는다.
@@ -385,7 +389,7 @@ Phase는 **기능 수직 슬라이스**(DB → API → UI)다. 각 Phase가 끝�
 
 - 반입 묶음의 **구성 목록은 `packages/shared/src/release.ts`의 `RELEASE_REQUIRED_FILES`가 단일 출처다** — 문서가 아니라 코드가 들고, `pnpm release:verify`가 그것으로 판정한다. 이미지는 `docker save`가 만든 **tar 하나**에 세 개가 함께 들어간다(따로 두면 하나만 빠뜨린 채 반입된다). 반입 당일의 절차는 [`docs/guide/설치및실행가이드.md`](docs/guide/설치및실행가이드.md)다.
 - `docker load` → `.env` 작성 → 표 만들기(`run --rm tools node dist/db/migrate.js` — 앱 DB 계정과 권한도 만든다) → 첫 root 계정(`run --rm tools node dist/db/seed.js`) → `docker compose up -d` → 사후 검증. 폐쇄망에는 Node가 없다 — 마이그레이션·시드·월간 작업은 compose의 `tools`(Phase 13)로 앱 이미지 안에서 돈다. 절차는 설치및실행가이드다.
-- 늘 떠 있는 서비스(postgres·api·nginx)는 `restart: unless-stopped` + 헬스체크. 재부팅 후 자동 기동을 실제로 확인한다. `tools`는 부를 때만 도는 한 번짜리 칸이다(`restart: "no"`, profile).
+- 늘 떠 있는 서비스(postgres·api·nginx)는 헬스체크를 둔다. **`restart` 옵션은 두지 않는다 — 서버를 다시 켜면 사람이 `docker compose up -d`로 올린다**(사용자 결정 2026-10-12. 이전에는 `unless-stopped`로 자동 기동을 실제 재부팅으로 확인하는 규칙이었다). `tools`는 부를 때만 도는 한 번짜리 칸이다(`restart: "no"`, profile).
 - nginx는 TLS를 종단하고 `absolute_redirect off`, `X-Forwarded-*` 전달, WebSocket `Upgrade` 프록시를 둔다. `client_max_body_size`는 첨부 상한과 일치시킨다. 요청 번호(`X-Request-Id`)를 만들어 넘기고 접근 로그는 JSON 한 줄(질의 문자열 없음)이다.
 - 로그는 compose가 서비스마다 순환한다(`WF_LOG_MAX_SIZE` × `WF_LOG_MAX_FILES`, 기본 20MB × 5). 사내 CA는 compose 옆 `ca/ca.pem` 하나 — 있으면 앱이 믿는다(compose를 고치지 않는다).
 - 볼륨은 `postgres_data`와 `attachments`다. 백업은 `pg_dump` + 첨부 디렉토리. 복원 리허설은 Phase 5 완료 기준.

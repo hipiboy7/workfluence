@@ -16,6 +16,7 @@ import { SpacesService } from '../../spaces/spaces.service';
 import { UsersService } from '../../users/users.service';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../../test/db';
 import { PagesController } from '../pages.module';
+import { PageUseCases } from '../pages.usecases';
 import { PagesService } from '../pages.service';
 import type { Ledger } from '../domain/makers';
 import { MAX_PRESENCE_BINDS, MAX_UNWRITTEN_PRESENCE_BINDS } from '../domain/presence';
@@ -407,6 +408,32 @@ describe('flush — 화면의 저장 버튼 (P6 코드 리뷰 11)', () => {
   });
 });
 
+describe('hasLiveEditors — 공개 API가 편집 중인 페이지를 알아본다 (docs/spinoff/public-api FR-2216)', () => {
+  it('방이 없으면 false, 사람이 붙어 있으면 true, 모두 나가면 다시 false', async () => {
+    expect(gw.hasLiveEditors(pageId)).toBe(false);
+    const { room } = await attach();
+    expect(gw.hasLiveEditors(pageId)).toBe(true);
+    const sock = [...room.members][0] as { socket: FakeSocket };
+    sock.socket.emit('close');
+    await vi.waitFor(() => expect(gw.hasLiveEditors(pageId)).toBe(false));
+  });
+
+  it('**접속자가 없어도 저장 전 편집이 남은 방은 편집 중이다** — 공개 API가 정본을 바꾸면 그 입력이 사라진다', async () => {
+    const { room, socket } = await attach();
+    const sock = [...room.members][0] as { socket: FakeSocket };
+    sock.socket.emit('message', editUpdate(room.doc, '저장 전 글'));
+    room.members.clear();
+    expect((room as unknown as { lastChangeAt: number }).lastChangeAt).not.toBe(0);
+    expect(gw.hasLiveEditors(pageId)).toBe(true);
+    void socket;
+  });
+
+  it('다른 페이지는 영향이 없다', async () => {
+    await attach();
+    expect(gw.hasLiveEditors('00000000-0000-4000-8000-000000000000')).toBe(false);
+  });
+});
+
 describe('실시간 편집의 결함 셋 (P13 C.7, FR-1460~1462)', () => {
   const titleNow = async () => (await db.execute<{ title: string }>(sql`SELECT title FROM pages WHERE id = ${pageId}`)).rows[0].title;
   const idle = () => new Promise((r) => setTimeout(r, 5));
@@ -523,7 +550,10 @@ describe('실시간 편집의 결함 셋 (P13 C.7, FR-1460~1462)', () => {
   /** 화면이 부르는 두 문(제목·저장하고 보기로)을 **컨트롤러로** 본다 — 답의 모양과 감사는 컨트롤러가 만든다 (병합 전 검토) */
   describe('컨트롤러의 답과 감사', () => {
     const ctrl = () =>
-      new PagesController(new PagesService(db, new SpacesService(db), new NotificationsService(db, new InAppChannel())), new AuditService(db), gw, {} as never, new SpacesService(db), db);
+      (() => {
+        const pagesSvc = new PagesService(db, new SpacesService(db), new NotificationsService(db, new InAppChannel()));
+        return new PagesController(pagesSvc, new PageUseCases(pagesSvc, new AuditService(db), gw, {} as never, new SpacesService(db), db));
+      })();
     const me = () => ({ id: otherId, role: 'admin' }) as never;
     const audits = async (action: string) =>
       (await db.execute<{ actor: string; detail: Record<string, unknown> }>(sql`SELECT actor_id AS actor, detail FROM audit_events WHERE action = ${action} ORDER BY created_at`)).rows;

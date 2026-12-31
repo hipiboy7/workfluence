@@ -60,7 +60,7 @@ function assertAppImageIsHead(images: string[]): void {
   if (label !== head) {
     throw new Error(
       `앱 이미지(${app})는 커밋 ${label || '(라벨 없음)'}로 빌드됐다 — 지금은 ${head}다. 지금 커밋으로 다시 빌드한다: ` +
-        'GIT_SHA=$(git rev-parse HEAD) docker compose -f deploy/compose.yml --env-file deploy/.env build api',
+        'deploy/build.sh',
     );
   }
   console.log(`[release] 앱 이미지 ${app} = 커밋 ${head.slice(0, 7)}`);
@@ -154,7 +154,8 @@ function main(): void {
 
   // SBOM·라이선스 — 설치된 의존성에서 만든다. 네트워크를 쓰지 않는다
   console.log('[release] SBOM 생성 중…');
-  const licenses = JSON.parse(sh('pnpm', ['licenses', 'list', '--prod', '--json'], true)) as Record<
+  // pnpm 12.31.0에서는 `-r` 없이 루트만 보아 0건을 낸다
+  const licenses = JSON.parse(sh('pnpm', ['licenses', 'list', '--prod', '--json', '-r'], true)) as Record<
     string,
     { name: string; version: string; versions?: string[] }[]
   >;
@@ -167,6 +168,7 @@ function main(): void {
       lines.push(`${license.padEnd(16)} ${p.name}@${v}`);
     }
   }
+  if (components.length === 0) throw new Error('SBOM에 production 의존성이 0개다 (pnpm licenses list 출력 확인)');
   writeFileSync(
     join(out, 'sbom.cdx.json'),
     JSON.stringify({ bomFormat: 'CycloneDX', specVersion: '1.5', version: 1, metadata: { component: { type: 'application', name: 'workfluence', version } }, components }, null, 2) + '\n',

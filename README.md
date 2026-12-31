@@ -16,7 +16,7 @@
 | 사내 LLM | 관리자가 등록한 OpenAI 호환 LLM(vLLM)에 메뉴에서 묻는다 — 서버만 LLM을 부른다 |
 | 폐쇄망 | 이미지 3종(app·nginx·postgres)을 tar 하나로 반입, 런타임에 인터넷 자원을 참조하지 않는다 |
 
-**현재 단계**: Phase 20까지 완료. Phase마다 무엇을 끝냈는지(인수 기준)는 [`docs/scope-definition.md`](docs/scope-definition.md) 5절에 있다.
+**현재 단계**: Phase 20까지 완료, Phase 21(채팅과 AI 에이전트의 headless 접속)은 `impl-phase21`에서 끝냈고 병합 전이다. Phase마다 무엇을 끝냈는지(인수 기준)는 [`docs/scope-definition.md`](docs/scope-definition.md) 5절에 있다.
 
 ## 설치와 체험 — 어디서 시작하나
 

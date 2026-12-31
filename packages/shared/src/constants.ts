@@ -109,6 +109,9 @@ export const AUDIT_ACTIONS = [
   'auth.password.reset.request',
   'auth.password.reset',
   'auth.email.help',
+  // 공개 API (docs/spinoff/public-api 계획서 4.2절) — 토큰 발급·폐기. 값은 싣지 않는다. 폐기의 까닭은 `user`(본인)·`sessions_revoked`(세션을 모두 끊을 때 함께)
+  'api_token.create',
+  'api_token.revoke',
 ] as const;
 
 /**
@@ -201,6 +204,16 @@ export const LOG_EVENTS = [
   'collab.closed',
   'collab.frame_too_large',
   'collab.scratch_failed',
+  // 채팅 (P21)
+  'chat.disabled',
+  'chat.enabled',
+  'chat.upgrade_failed',
+  'chat.rejected',
+  'chat.rate_limited',
+  'chat.revoked',
+  'chat.recheck_failed',
+  'chat.evicted',
+  'chat.send_failed',
 ] as const;
 export type LogEvent = (typeof LOG_EVENTS)[number];
 
@@ -340,6 +353,16 @@ export const RATE_LIMITS = {
 } as const;
 
 /**
+ * 공개 API(v1)의 **토큰별** 빈도 제한 (docs/spinoff/public-api 설계서 FR-2213). 읽기와 쓰기를 따로 센다 — 에이전트는 사람보다 훨씬 자주 부르고, 쓰기는
+ * 감사·알림·멘션 메일을 만든다. **측정 전의 값이다**(300명 규모에서 한 에이전트가 서버를 독차지하지 못할 정도) — 실제 쓰임을 보고 조절한다. 바꾸면 에이전트의
+ * 호출 설계가 달라지므로 설계 고정값으로 둔다
+ */
+export const API_RATE_LIMITS = {
+  read: { max: 120, windowSec: 60 },
+  write: { max: 30, windowSec: 60 },
+} as const;
+
+/**
  * 메일 재설정 링크 (P19_설계서_Recovery A.1-4·5·7). **바꾸면 보안 판단이 바뀌는 설계 고정값**이라 운영 설정이 아니라 여기 둔다(5절 둘째 칸).
  * - `linkMinutes` — 링크의 기한. 메일이 늦게 닿아도 쓰고, 새어 나간 링크가 오래 살지 않는다
  * - `mailIntervalMinutes` — 한 계정에 메일을 다시 보내기까지. 누구나 남의 이름·email로 요청할 수 있다 — 한 사람의 메일함을 채우지 못하게
@@ -414,6 +437,12 @@ export const LLM_LIMITS = {
 /** 문서 → 마크다운 변환의 상한 (P10 D.7). 조작한 문서의 `colspan`·`rowspan` 10만이 배열 10만 개가 되지 않게 (보류 27과 같은 걱정) */
 export const MARKDOWN_LIMITS = {
   maxSpan: 100,
+  /** 마크다운 → 문서 변환(공개 API, `markdown-parse.ts`)이 받는 글자 수. 문서 저장 상한(REST 2MB)보다 작다 — 마크다운은 JSON보다 훨씬 짧다 */
+  maxInputChars: 1_000_000,
+  /** 인용·목록이 겹칠 수 있는 단계 — 재귀가 끝없이 내려가지 않게. 글 안의 서식(굵게 속의 기울임…)도 같은 값에서 멈추고 그 아래는 글자로 둔다 */
+  maxNesting: 20,
+  /** 한 번의 변환이 훑을 수 있는 글자 수(되풀이 훑기까지 센 것) — 닫지 않은 표지 수만 개 같은 입력이 서버를 붙잡지 못하게 */
+  maxWork: 8_000_000,
 } as const;
 
 /** 주기·시간 (P10_설계서_Llm D.1·D.5·G절, FR-1105·1115·1136) */
@@ -450,4 +479,28 @@ export const COLLAB_LIMITS = {
 export const TABLE_LIMITS = {
   maxSpan: 1000,
   maxColWidthPx: 10_000,
+} as const;
+
+/**
+ * 공개 API 토큰 (docs/spinoff/public-api 계획서 Q2·Q5). 만료 상한(`maxDays`)은 운영이 더 줄일 수 있고 늘릴 수는 없다 — 기본이 상한보다 길면
+ * 기본은 상한이 된다(`resolveTokenExpiry`). 한 사람 10개는 에이전트·스크립트마다 하나씩 나눠 주고도 남는 수다
+ */
+export const API_TOKEN_LIMITS = {
+  maxPerUser: 10,
+  defaultDays: 90,
+  maxDays: 365,
+  nameMaxChars: 100,
+  /** 마지막 사용 시각은 이 초만큼 묶어 쓴다 — 요청마다 행을 고쳐 쓰지 않게. 목록이 "언제 마지막으로 썼나"를 알기엔 충분하다 */
+  lastUsedResolutionSec: 60,
+} as const;
+
+/** 토큰의 scope (계획서 Q3·Q4). `write`는 `read`를 포함하고, `admin`은 관리 경로에 **더해서** 요구한다 — 읽기·쓰기를 대신하지 않는다 */
+export const API_TOKEN_SCOPES = ['read', 'write', 'admin'] as const;
+export type ApiTokenScope = (typeof API_TOKEN_SCOPES)[number];
+
+/** JWT의 고정값. 검증은 이 발급자·대상·알고리즘만 받는다 — `alg`를 토큰이 고르게 두면 `none`·다른 키 종류로 바꿔 치는 길이 열린다 */
+export const API_JWT = {
+  issuer: 'workfluence',
+  audience: 'workfluence-api',
+  algorithm: 'HS256',
 } as const;

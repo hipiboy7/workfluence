@@ -26,7 +26,8 @@ const EXCEPTIONS: Record<string, string> = {
 type Entry = { name: string; versions?: string[]; license?: string };
 
 function main(): void {
-  const raw = execSync('pnpm licenses list --json --prod', { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  // pnpm 12.31.0에서는 `-r` 없이 워크스페이스 루트만 보아 0건을 낸다 — `-r`로 모든 워크스페이스 패키지를 훑는다
+  const raw = execSync('pnpm licenses list --json --prod -r', { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   const parsed = JSON.parse(raw) as Record<string, Entry[]> | Entry[];
   const groups: [string, Entry[]][] = Array.isArray(parsed)
     ? [['(unknown)', parsed]]
@@ -49,6 +50,10 @@ function main(): void {
     }
   }
 
+  if (total === 0) {
+    console.error('licenses:check — production 의존성이 0개다 (pnpm licenses list 출력 확인)');
+    process.exit(1);
+  }
   if (violations.length === 0) {
     console.log(`licenses:check — production 의존성 ${total}개, 허용 라이선스만 사용`);
     return;

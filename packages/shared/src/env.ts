@@ -125,6 +125,22 @@ export const envSchema = z
      * (FR-805) 이 주기가 잡는 것은 Crew 제거·스페이스 중지·만료다
      */
     WF_COLLAB_RECHECK_MS: intString(10_000, 3_600_000, 300_000),
+
+    // --- Phase 21: 채팅 (P21_설계서_Chat H절) ---
+    /** 끄면 메뉴가 사라지고 연결·REST가 거절된다 (FR-2420) */
+    WF_CHAT_ENABLED: bool(true),
+    /** 메시지 한 건의 글자 수 상한 (A.1-3) */
+    WF_CHAT_MAX_MESSAGE_CHARS: intString(1, 100_000, 4_000),
+    /** 연결마다 분당 보내기 한도 (NFR-240). 토큰의 공개 API 쓰기 한도(분당 30)와 별개다 — 채팅 보내기에는 이것만 적용한다 */
+    WF_CHAT_SEND_PER_MIN: intString(1, 6_000, 60),
+    /** 한 사용자의 동시 연결 상한 (NFR-241). 넘으면 가장 오래된 연결을 닫는다 */
+    WF_CHAT_MAX_CONNECTIONS_PER_USER: intString(1, 100, 5),
+    /** 하트비트 주기 (ms) — nginx proxy_read_timeout보다 짧아야 한다 */
+    WF_CHAT_PING_MS: intString(5_000, 120_000, 30_000),
+    /** 열린 연결의 권한·세션·토큰을 다시 보는 주기 (ms) — 권한을 잃은 연결이 더 쓸 수 있는 최대 시간 (FR-2411) */
+    WF_CHAT_RECHECK_MS: intString(10_000, 3_600_000, 300_000),
+    /** 한 프레임의 바이트 상한 — 넘으면 닫는다 */
+    WF_CHAT_MAX_FRAME_BYTES: intString(1_024, 16_777_216, 65_536),
     /**
      * 메일은 **기본이 꺼짐**이다 (P6 FR-757). 켰는데(모의 아님) 주소가 없거나 운영에서 켰는데 모의면 **기동을 거부한다** — 아래 `parseEnv`
      * (P18 FR-1904. Phase 6에서는 기동은 되고 발송만 조용히 실패했다)
@@ -195,6 +211,13 @@ export const envSchema = z
       .default(''),
     /** 답 하나의 시간 상한 (FR-1115). 끝없이 매달리지 않는다 */
     WF_LLM_TIMEOUT_MS: intString(10_000, 3_600_000, 600_000),
+
+    // --- 공개 API (docs/spinoff/public-api 계획서 4.1절) ---
+    /**
+     * 공개 API 토큰(JWT, HS256)의 서명 키 — `openssl rand -hex 32`. **비면 공개 API가 꺼진다**(발급도 `/api/v1`도). 32자 미만이면 기동 실패다 —
+     * 서명할 때야 알면 발급이 모두 실패한다. **바꾸면 이미 낸 토큰이 모두 죽는다**(새로 발급받는다)
+     */
+    WF_API_JWT_SECRET: z.union([z.literal(''), z.string().min(32, '32자 이상 (openssl rand -hex 32)')]).default(''),
   })
   .strict();
 
@@ -227,6 +250,10 @@ export function parseEnv(source: Record<string, string | undefined>): AppEnv {
   }
   const env = result.data;
   const problems: string[] = [];
+  // 한 값을 두 곳에 쓰면 한쪽이 새는 순간 둘 다 샌다 — 세션 쿠키 서명과 API 토큰 서명은 따로 둔다
+  if (env.WF_API_JWT_SECRET && env.WF_API_JWT_SECRET === env.WF_SESSION_SECRET) {
+    problems.push('WF_API_JWT_SECRET: WF_SESSION_SECRET과 다른 값이어야 한다');
+  }
   if (env.WF_ENV === 'production' && env.WF_DB_AUTO_MIGRATE) {
     problems.push('WF_DB_AUTO_MIGRATE: 운영(production)에서는 true를 허용하지 않는다');
   }
@@ -254,6 +281,11 @@ export function parseEnv(source: Record<string, string | undefined>): AppEnv {
   // 운영에서 켰는데 모의면 메일이 나간다고 믿는데 로그로만 남는다 — 조용히 잘못되는 유형이다(OIDC 모의와 같은 판단)
   if (env.WF_ENV === 'production' && env.WF_MAIL_ENABLED && env.WF_MAIL_MOCK) {
     problems.push('WF_MAIL_MOCK: 운영(production)에서 메일을 켰으면 false여야 한다 — 모의는 보내지 않고 로그로만 남긴다');
+  }
+  // 채팅 (P21 자체 점검 10) — 한 프레임은 글자 상한의 최악(글자당 UTF-8 4바이트)과 JSON 봉투를 담아야 한다. 아니면 상한 안의 메시지가 `TOO_LONG` 안내 대신
+  // 연결을 닫아 버려("다시 보내기 → 또 닫힘") 조용히 이상해진다 — 기동에서 잡는다
+  if (env.WF_CHAT_ENABLED && env.WF_CHAT_MAX_FRAME_BYTES < env.WF_CHAT_MAX_MESSAGE_CHARS * 4 + 1024) {
+    problems.push(`WF_CHAT_MAX_FRAME_BYTES: 메시지 글자 상한(${env.WF_CHAT_MAX_MESSAGE_CHARS}자)을 담으려면 ${env.WF_CHAT_MAX_MESSAGE_CHARS * 4 + 1024} 이상이어야 한다(글자당 최대 4바이트 + 프레임 봉투)`);
   }
   if (problems.length) throw new EnvValidationError(problems);
   return env;

@@ -38,6 +38,7 @@ import { dueForRecheck, revocationReason, shouldTerminate } from '../domain/live
 import { screenIsAhead } from '../domain/received';
 import { cloneDoc, inspectUpdate, type GateRule } from '../domain/gate';
 import { MAX_PRESENCE_BINDS, readPresence, screenPresence, unwrittenBindsLeft, writePresence } from '../domain/presence';
+import { readChatWsPath } from '../../chat/domain/ws-path';
 import { readClientIp, readPageId, readSessionId } from './session-auth';
 import { logLine } from '../../common/log-line';
 
@@ -277,6 +278,10 @@ export class CollabGateway implements OnModuleInit, OnModuleDestroy {
     // 그 'error'를 uncaught로 올린다 (P6 코드 리뷰 21)
     socket.on('error', () => undefined);
 
+    // **채팅 경로는 건드리지 않는다** — 채팅 게이트웨이가 같은 서버의 업그레이드를 받아 처리한다(P21 C.1). 아래의 "우리 경로가 아니면 닫는다"가
+    // 채팅 연결까지 404로 닫지 않게 먼저 가른다. 채팅 쪽은 꺼져 있어도 자기 경로를 직접 닫으므로 응답 없이 열려 남는 소켓은 없다
+    if (readChatWsPath(req.url)) return;
+
     const pageId = readPageId(req.url);
     // **우리 경로가 아니면 닫는다.** 처음에는 "다른 처리기가 붙을 수 있으니 손대지
     // 않는다"로 두었는데, 처리기가 하나라도 있으면 Node는 기본 404를 주지 않는다 —
@@ -385,6 +390,16 @@ export class CollabGateway implements OnModuleInit, OnModuleDestroy {
     const policy = await this.settings.get();
     if (!sess.createdAt || Date.now() - sess.createdAt > policy.sessionAbsoluteHours * 3_600_000) return null;
     return { userId: sess.userId };
+  }
+
+  /**
+   * 지금 이 페이지를 **사람이 실시간으로 편집하고 있는가** (공개 API FR-2216). 연결이 붙어 있거나 붙는 중이거나, **접속자는 나갔어도 저장 전 편집이
+   * 방에 남아 있으면** `true`다(`lastChangeAt` — 저장이 끝나면 0으로 돌아온다). 공개 API의 저장·되돌리기는
+   * 이때 409로 물러선다 — 정본을 바꾸면 방이 앞선 정본을 만나 상태를 버리고 연결을 닫아, 사람의 저장 전 입력이 사라진다
+   */
+  hasLiveEditors(pageId: string): boolean {
+    const room = this.rooms.get(pageId);
+    return !!room && (room.members.size > 0 || room.joining > 0 || room.lastChangeAt !== 0);
   }
 
   /** 방을 얻는다. 없으면 저장된 실시간 상태에서, 그것도 없으면 **정본에서** 만든다 */
