@@ -225,11 +225,11 @@ function AccountMenu({ me, onLogout }: { me: MeView; onLogout: () => void }) {
             <div className="menu-user">{me.displayName}님</div>
             <div className="muted small">{ROLE_NAMES[me.role]}</div>
           </div>
-          <Link role="menuitem" className="menu-item" to="/account/tokens" onClick={close}>
+          <Link role="menuitem" className="menu-item" to="/account/tokens" onClick={() => close({ restoreFocus: false })}>
             API 토큰
           </Link>
           {me.hasPassword && (
-            <Link role="menuitem" className="menu-item" to="/change-password" onClick={close}>
+            <Link role="menuitem" className="menu-item" to="/change-password" onClick={() => close({ restoreFocus: false })}>
               비밀번호 변경
             </Link>
           )}
@@ -239,7 +239,7 @@ function AccountMenu({ me, onLogout }: { me: MeView; onLogout: () => void }) {
             type="button"
             className="menu-item danger"
             onClick={() => {
-              close();
+              close({ restoreFocus: false });
               onLogout();
             }}
           >

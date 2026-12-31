@@ -92,6 +92,9 @@ export function PageViewPage() {
   // 본문 영역만 가리킨다 — 댓글 안의 `.editor.readonly` 제목이 목차 번호에 섞이지 않게 한다
   const bodyRef = useRef<HTMLDivElement>(null);
   const moveBoxRef = useRef<HTMLDivElement>(null);
+  const tocRef = useRef<HTMLElement>(null);
+  // 목차 항목을 눌러 이동했을 때 부드러운 스크롤 이벤트가 강조를 덮지 않도록 사용자가 직접 스크롤할 때까지 잠근다
+  const lockedTocRef = useRef<number | null>(null);
 
   // **주소의 페이지를 읽은 뒤에만 그 페이지다** (P17 병합 전 검토 14). 트리에서 다른 페이지로 가면 응답이 오기 전까지 앞 페이지를 들고 있다 — 그
   // 사이 앞 페이지의 제목·조치를 그리면 "삭제"가 옛 제목을 보인 채 새 페이지(주소의 id)를 지운다. 그동안은 불러오는 중이다
@@ -105,6 +108,7 @@ export function PageViewPage() {
     setActionError(null);
     setCopyStatus(null);
     setActiveToc(0);
+    lockedTocRef.current = null;
     api<PageView>(`/api/pages/${id}`)
       .then(async (p) => {
         if (!alive) return;
@@ -145,17 +149,30 @@ export function PageViewPage() {
     [],
   );
 
-  // 스크롤 위치에 맞춰 자동 목차의 현재 절 강조를 갱신한다
+  // 스크롤 위치에 맞춰 자동 목차의 현재 절 강조를 갱신한다 — 누른 항목의 강조는 사용자가 직접 스크롤할 때까지 유지한다
   useEffect(() => {
     if (!showToc) return;
     const syncActive = () => {
+      if (lockedTocRef.current !== null) return;
       const els = docHeadingEls();
       if (els.length === 0) return;
       // 배치가 없는 환경(초기 미렌더·DOM 시험 기본값)에서는 모든 rect가 0이라 마지막 절로 튀지 않게 건너뛴다
-      if (els.every((el) => {
-        const r = el.getBoundingClientRect();
-        return r.top === 0 && r.height === 0;
-      })) return;
+      if (
+        els.every((el) => {
+          const r = el.getBoundingClientRect();
+          return r.top === 0 && r.height === 0;
+        })
+      ) {
+        return;
+      }
+      // 문서 맨 끝에 닿으면 기준선(96px)까지 올라오지 못한 마지막 절을 강조한다
+      const scrollY = window.scrollY ?? document.documentElement.scrollTop;
+      const innerH = window.innerHeight || document.documentElement.clientHeight;
+      const scrollH = document.documentElement.scrollHeight;
+      if (scrollH > innerH && scrollY + innerH >= scrollH - 2) {
+        setActiveToc(els.length - 1);
+        return;
+      }
       let idx = 0;
       for (let i = 0; i < els.length; i++) {
         if (els[i]!.getBoundingClientRect().top <= TOC_TOP_OFFSET) idx = i;
@@ -163,10 +180,49 @@ export function PageViewPage() {
       }
       setActiveToc(idx);
     };
+    const unlock = () => {
+      lockedTocRef.current = null;
+    };
+    const onKeyScroll = (e: KeyboardEvent) => {
+      if (!['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) return;
+      if (e.key === ' ' && e.target instanceof HTMLElement && tocRef.current?.contains(e.target)) return;
+      unlock();
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      // 오른쪽 스크롤 막대를 잡아 끄는 경우도 직접 스크롤로 본다
+      if (e.clientX >= document.documentElement.clientWidth || e.target === document.documentElement) unlock();
+    };
     syncActive();
+    window.addEventListener('wheel', unlock, { passive: true });
+    window.addEventListener('touchmove', unlock, { passive: true });
+    window.addEventListener('keydown', onKeyScroll);
+    window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('scroll', syncActive, { passive: true });
-    return () => window.removeEventListener('scroll', syncActive);
+    return () => {
+      window.removeEventListener('wheel', unlock);
+      window.removeEventListener('touchmove', unlock);
+      window.removeEventListener('keydown', onKeyScroll);
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('scroll', syncActive);
+    };
   }, [showToc, current?.id, headings, docHeadingEls]);
+
+  // 강조된 목차 항목이 화면 밖으로 밀리지 않게 **목차 칸만** 스크롤한다(`scrollIntoView`는 본문 창까지 움직일 수 있다)
+  useEffect(() => {
+    const navEl = tocRef.current;
+    if (!navEl || !showToc) return;
+    const activeBtn = navEl.querySelector<HTMLElement>('.toc-link.active');
+    if (!activeBtn) return;
+    const navRect = navEl.getBoundingClientRect();
+    const btnRect = activeBtn.getBoundingClientRect();
+    if (navRect.height === 0 && btnRect.height === 0) return;
+    const pad = 12;
+    if (btnRect.top < navRect.top + pad) {
+      navEl.scrollTop -= navRect.top + pad - btnRect.top;
+    } else if (btnRect.bottom > navRect.bottom - pad) {
+      navEl.scrollTop += btnRect.bottom - (navRect.bottom - pad);
+    }
+  }, [activeToc, showToc]);
 
   // 더 보기 메뉴에서 '옮기기'를 고르면 초점을 옮기기 칸으로 보낸다 (트리를 읽은 뒤 `MovePage`도 첫 select로 초점을 보낸다)
   useEffect(() => {
@@ -233,6 +289,7 @@ export function PageViewPage() {
   const jumpToHeading = (idx: number) => {
     const target = docHeadingEls()[idx];
     if (target) {
+      lockedTocRef.current = idx;
       target.scrollIntoView({ behavior: 'smooth', block: 'start' });
       setActiveToc(idx);
     }
@@ -271,7 +328,7 @@ export function PageViewPage() {
               >
                 {(close) => (
                   <>
-                    <a role="menuitem" className="menu-item" href={`/api/pages/${id}/export`} download onClick={close}>
+                    <a role="menuitem" className="menu-item" href={`/api/pages/${id}/export`} download onClick={() => close()}>
                       <DownloadIcon /> HTML로 내보내기
                     </a>
                     <button
@@ -304,7 +361,7 @@ export function PageViewPage() {
                           type="button"
                           className="menu-item"
                           onClick={() => {
-                            close();
+                            close({ restoreFocus: moving });
                             setMoving((v) => !v);
                           }}
                         >
@@ -315,7 +372,7 @@ export function PageViewPage() {
                           type="button"
                           className="menu-item danger"
                           onClick={() => {
-                            close();
+                            close({ restoreFocus: false });
                             remove();
                           }}
                         >
@@ -366,7 +423,7 @@ export function PageViewPage() {
         {/* 목차가 있을 때만 `aside`를 그린다 — 없어도 3열 그리드(`.doc-shell`)의 가운데 열이라 본문 왼쪽 선은 움직이지 않는다 */}
         {showToc && (
           <aside className="doc-rail" aria-label="문서 목차">
-            <nav className="doc-toc" aria-label="이 문서의 목차">
+            <nav ref={tocRef} className="doc-toc" aria-label="이 문서의 목차">
               <p className="toc-title">이 문서의 목차</p>
               <ol>
                 {headings.map((hd) => (

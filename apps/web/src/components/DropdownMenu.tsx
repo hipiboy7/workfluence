@@ -17,14 +17,14 @@ type DropdownMenuProps = {
   menuLabel: string;
   /** 값이 바뀌면(예: 경로·페이지 id 변경) 열린 메뉴를 닫는다 */
   resetKey?: string;
-  /** 메뉴 안의 항목들 — 선택 시 메뉴를 닫는 함수를 넘긴다 */
-  children: (close: () => void) => ReactNode;
+  /** 메뉴 안의 항목들 — 선택 시 메뉴를 닫는 함수를 넘긴다 (기본값은 열기 단추로 초점 복귀) */
+  children: (close: (opts?: { restoreFocus?: boolean }) => void) => ReactNode;
 };
 
 /**
  * 공용 드롭다운 메뉴 (F-030 시안 B) — 위 막대 계정 메뉴와 페이지 보기의 문서 더 보기 메뉴가 함께 쓴다.
  * Enter·Space·화살표(↓/↑)로 열고 첫/끝 항목으로 초점을 보내며, 화살표·Home·End로 이동한다.
- * Tab으로 빠져나가거나 바깥을 누르면 닫히고, Esc로 닫으면 열기 단추로 초점을 돌려준다.
+ * 항목을 고르거나 Esc로 닫으면 기본으로 열기 단추로 초점을 돌려준다(다른 곳으로 이동하는 항목은 `restoreFocus: false`).
  */
 export function DropdownMenu({
   className,
@@ -109,7 +109,10 @@ export function DropdownMenu({
     }
   };
 
-  const close = () => setOpen(false);
+  const close = (opts?: { restoreFocus?: boolean }) => {
+    setOpen(false);
+    if (opts?.restoreFocus !== false) triggerRef.current?.focus();
+  };
 
   return (
     <div className={className} ref={boxRef}>

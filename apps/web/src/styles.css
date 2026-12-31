@@ -581,15 +581,17 @@ dl.meta dt { color: var(--muted); font-size: 12px; }
   position: sticky;
   top: calc(var(--topbar-h) + 28px);
   max-width: 196px;
+  max-height: calc(100vh - var(--topbar-h) - 56px);
+  overflow-y: auto;
   border-left: 1px solid var(--line);
-  padding-left: 14px;
+  padding-left: 0;
 }
 .doc-main .doc-body .ProseMirror :is(h1, h2, h3) { scroll-margin-top: calc(var(--topbar-h) + 20px); }
-.toc-title { font-size: 11.5px; font-weight: 700; color: var(--muted); letter-spacing: 0.02em; margin: 0 0 10px; }
+.toc-title { font-size: 11.5px; font-weight: 700; color: var(--muted); letter-spacing: 0.02em; margin: 0 0 10px; padding-left: 14px; }
 .doc-toc ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.doc-toc li.toc-lv-3 { padding-left: 12px; }
+.doc-toc li.toc-lv-3 .toc-link { padding-left: 26px; }
 .toc-link {
-  display: block; width: 100%; height: auto; padding: 5px 8px; margin-left: -15px;
+  display: block; width: 100%; height: auto; padding: 5px 8px 5px 14px; margin-left: 0;
   border: 0; border-left: 2px solid transparent; border-radius: 0 6px 6px 0;
   background: transparent; color: var(--muted);
   font-size: 12.5px; line-height: 18px; font-weight: 500;
