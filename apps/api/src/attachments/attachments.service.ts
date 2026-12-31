@@ -15,6 +15,9 @@ import { SCANNER, STORAGE, type AttachmentScanner, type StorageProvider } from '
 /** multer가 넘기는 것 중 우리가 쓰는 것만. `@types/multer`를 의존성으로 들이지 않으려고 여기서 좁게 적는다 */
 export type UploadedFileLike = { originalname: string; mimetype: string; size: number; buffer: Buffer };
 
+/** 없는 첨부와, 볼 수 없는 페이지의 첨부가 함께 쓰는 말 (P23 FR-2602) */
+const NOT_FOUND = '첨부를 찾을 수 없다';
+
 /**
  * 첨부 (P3_설계서_Content 3절, FR-410~419).
  *
@@ -99,8 +102,8 @@ export class AttachmentsService {
   /** 읽을 수 있는 첨부. 권한은 그 첨부가 달린 페이지의 판정을 따른다 (FR-416) — 못 읽으면 404 */
   private async readable(id: string, principal: Principal, tx: Db): Promise<AttachmentRow> {
     const row = await tx.query.attachments.findFirst({ where: and(eq(attachments.id, id), isNull(attachments.deletedAt)) });
-    if (!row) throw new NotFoundException('첨부를 찾을 수 없다');
-    await this.access.context(row.pageId, principal, tx);
+    if (!row) throw new NotFoundException(NOT_FOUND);
+    await this.access.context(row.pageId, principal, tx, 'live', NOT_FOUND);
     return row;
   }
 
@@ -153,10 +156,10 @@ export class AttachmentsService {
    */
   async remove(id: string, principal: Principal, tx: Db = this.db): Promise<AttachmentRow> {
     const row = await tx.query.attachments.findFirst({ where: and(eq(attachments.id, id), isNull(attachments.deletedAt)) });
-    if (!row) throw new NotFoundException('첨부를 찾을 수 없다');
+    if (!row) throw new NotFoundException(NOT_FOUND);
     // **중지된 스페이스에서는 올린 사람도 지우지 못한다.** `spaceAccess`가 "중지 상태: 누구도
     // 쓰기 불가"로 판정하는데 여기서 작성자만 빠져나가면 판정이 두 벌이 된다 (P3 자체 점검 #4)
-    const ctx = await this.access.assertWrite(row.pageId, principal, tx);
+    const ctx = await this.access.assertWrite(row.pageId, principal, tx, 'live', NOT_FOUND);
     if (!ctx.access.canWrite && row.uploadedBy !== principal.id) throw new ForbiddenException('이 첨부를 지울 권한이 없다');
     await tx.update(attachments).set({ deletedAt: new Date() }).where(eq(attachments.id, id));
     return row;

@@ -43,7 +43,8 @@ import { PageUseCases } from './pages.usecases';
 /**
  * **볼 수 없는 페이지와 없는 페이지의 응답이 모든 경로에서 같다** (P23_설계서_Restrict FR-2602 · 보류 34). B등급 — 실제 PostgreSQL.
  * ① 실제 컨트롤러의 경로 목록과 아래 표를 견준다 — 페이지 id를 받는 새 경로가 표에 없으면 실패한다.
- * ② 표의 경로마다 **그 경로의 실제 처리기**를 불러 볼 수 없는 페이지·지운 페이지·없던 페이지의 상태와 문구가 같은지 본다.
+ * ② 표의 경로마다 **그 경로의 실제 처리기**를 불러 볼 수 없는 페이지·지운 페이지·없던 페이지의 상태와 문구가 같은지 본다 — 첨부·댓글의 id로
+ *    부르는 길은 없던 첨부·댓글과 견준다.
  *
  * 경로에 드러나지 않고 본문으로 페이지 id를 받는 것(만들기의 부모)은 목록으로 찾지 못한다 — 표에 손으로 적었다. 실시간 편집의 접속은 컨트롤러가
  * 아니라 `collab.gateway.integration.spec.ts`가 본다.
@@ -53,6 +54,7 @@ const KINDS: Record<number, string> = { [RequestMethod.GET]: 'GET', [RequestMeth
 const PAGE = '페이지를 찾을 수 없다';
 const PARENT = '부모 페이지를 찾을 수 없다';
 const TRASH = '휴지통에서 찾을 수 없다';
+const CHILD = { attachment: '첨부를 찾을 수 없다', comment: '댓글을 찾을 수 없다' };
 
 /** `AppModule`은 불러올 때 화면 산출물이 있는지 본다 — 여기서는 경로 목록만 읽는다. import보다 먼저 돈다 */
 vi.hoisted(() => {
@@ -104,8 +106,8 @@ type Row = {
   as?: string;
   args: (x: Ids, me: SessionUser, res: unknown) => unknown[];
   message?: string;
-  /** 첨부·댓글의 id로 부른다 — 그것이 달린 페이지를 본다. 없던 id는 첨부·댓글이 없다는 뜻이라 견주지 않는다 */
-  child?: true;
+  /** 첨부·댓글의 id로 부른다 — 그것이 달린 페이지를 본다. **없는 첨부·댓글과 같은 말이다** — 페이지의 말로 답하면 그 id가 살아 있다는 뜻이 된다 */
+  child?: 'attachment' | 'comment';
 };
 
 const doc: DocNode = { type: 'doc', attrs: { schemaVersion: DOCUMENT_SCHEMA_VERSION }, content: [{ type: 'paragraph', content: [{ type: 'text', text: '글' }] }] };
@@ -129,13 +131,13 @@ const ROWS: Row[] = [
   { route: 'POST /api/pages/:id/versions/:no/restore', args: (x, me) => [x.page, 1, me, req] },
   { route: 'GET /api/pages/:pageId/attachments', args: (x, me) => [x.page, me] },
   { route: 'POST /api/pages/:pageId/attachments', args: (x, me) => [x.page, file(), me, req] },
-  { route: 'GET /api/attachments/:id', child: true, args: (x, me, res) => [x.attachment, me, req, res] },
-  { route: 'GET /api/attachments/:id/image', child: true, args: (x, me, res) => [x.attachment, me, res] },
-  { route: 'DELETE /api/attachments/:id', child: true, args: (x, me) => [x.attachment, me, req] },
+  { route: 'GET /api/attachments/:id', child: 'attachment', args: (x, me, res) => [x.attachment, me, req, res] },
+  { route: 'GET /api/attachments/:id/image', child: 'attachment', args: (x, me, res) => [x.attachment, me, res] },
+  { route: 'DELETE /api/attachments/:id', child: 'attachment', args: (x, me) => [x.attachment, me, req] },
   { route: 'GET /api/pages/:pageId/comments', args: (x, me) => [x.page, me] },
   { route: 'POST /api/pages/:pageId/comments', args: (x, me) => [x.page, { body: doc, parentId: null }, me, req] },
-  { route: 'PATCH /api/comments/:id', child: true, args: (x, me) => [x.comment, { body: doc }, me, req] },
-  { route: 'DELETE /api/comments/:id', child: true, args: (x, me) => [x.comment, me, req] },
+  { route: 'PATCH /api/comments/:id', child: 'comment', args: (x, me) => [x.comment, { body: doc }, me, req] },
+  { route: 'DELETE /api/comments/:id', child: 'comment', args: (x, me) => [x.comment, me, req] },
   { route: 'GET /api/pages/:pageId/labels', args: (x, me) => [x.page, me] },
   { route: 'POST /api/pages/:pageId/labels', args: (x, me) => [x.page, { name: '라벨' }, me, req] },
   { route: 'DELETE /api/pages/:pageId/labels/:labelId', args: (x, me) => [x.page, x.label, me, req] },
@@ -154,15 +156,15 @@ const ROWS: Row[] = [
   { route: 'GET /api/v1/pages/:id/export', args: (x, me, res) => [x.page, {}, me, req, res] },
   { route: 'GET /api/v1/pages/:pageId/comments', args: (x, me) => [x.page, md, me] },
   { route: 'POST /api/v1/pages/:pageId/comments', args: (x, me) => [x.page, { doc, parentId: null }, md, me, req] },
-  { route: 'PATCH /api/v1/comments/:id', child: true, args: (x, me) => [x.comment, { doc }, md, me, req] },
-  { route: 'DELETE /api/v1/comments/:id', child: true, args: (x, me) => [x.comment, me, req] },
+  { route: 'PATCH /api/v1/comments/:id', child: 'comment', args: (x, me) => [x.comment, { doc }, md, me, req] },
+  { route: 'DELETE /api/v1/comments/:id', child: 'comment', args: (x, me) => [x.comment, me, req] },
   { route: 'GET /api/v1/pages/:pageId/labels', args: (x, me) => [x.page, me] },
   { route: 'POST /api/v1/pages/:pageId/labels', args: (x, me) => [x.page, { name: '라벨' }, me, req] },
   { route: 'DELETE /api/v1/pages/:pageId/labels/:ref', args: (x, me) => [x.page, x.label, me, req] },
   { route: 'GET /api/v1/pages/:pageId/attachments', args: (x, me) => [x.page, me] },
   { route: 'POST /api/v1/pages/:pageId/attachments', args: (x, me) => [x.page, file(), undefined, me, req] },
-  { route: 'GET /api/v1/attachments/:id', child: true, args: (x, me, res) => [x.attachment, {}, me, req, res] },
-  { route: 'DELETE /api/v1/attachments/:id', child: true, args: (x, me) => [x.attachment, me, req] },
+  { route: 'GET /api/v1/attachments/:id', child: 'attachment', args: (x, me, res) => [x.attachment, {}, me, req, res] },
+  { route: 'DELETE /api/v1/attachments/:id', child: 'attachment', args: (x, me) => [x.attachment, me, req] },
   { route: 'POST /api/v1/trash/pages/:id/restore', message: TRASH, args: (x, me) => [x.page, me, req] },
 ];
 
@@ -280,7 +282,7 @@ describe('볼 수 없는 페이지 = 없는 페이지 (FR-2602)', () => {
   });
 
   it.each(ROWS.map((r) => [r.as ? `${r.route} (${r.as})` : r.route, r] as const))('%s', async (_name, row) => {
-    const message = row.message ?? PAGE;
+    const message = row.message ?? (row.child ? CHILD[row.child] : PAGE);
     const inTrash = message === TRASH;
     // 되살리기는 휴지통에 **있는** 페이지를, 나머지는 살아 있는 페이지를 받는다
     if (inTrash) await trash(theirs.page);
@@ -290,7 +292,8 @@ describe('볼 수 없는 페이지 = 없는 페이지 (FR-2602)', () => {
     // 지운 것(되살리기면 지우지 않은 것) — 볼 수 있던 주인에게도 같은 말이다
     await trash(theirs.page, !inTrash);
     expect(await call(row, theirs, owner)).toEqual(hidden);
-    if (!row.child) expect(await call(row, { ...theirs, ...mine, page: randomUUID() }, outsider)).toEqual(hidden);
+    // 없던 것 — 첨부·댓글의 id로 부르는 길이면 없던 첨부·댓글이다
+    expect(await call(row, { ...theirs, ...mine, [row.child ?? 'page']: randomUUID() }, outsider)).toEqual(hidden);
 
     // 표가 다른 까닭으로 404를 받은 것이 아니다 — 볼 수 있는 사람에게는 된다
     await trash(theirs.page, inTrash);

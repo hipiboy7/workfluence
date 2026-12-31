@@ -40,23 +40,26 @@ export class PageAccessService {
     return access.canRead ? { page, space: ctx.space, access } : null;
   }
 
-  /** 읽을 수 없으면 404 */
-  async context(pageId: string, principal: Principal, tx: Db = this.db, state: PageState = 'live'): Promise<PageContext> {
+  /**
+   * 읽을 수 없으면 404. `missing`은 **페이지가 아니라 그것에 달린 것을 물었을 때**의 말이다 — 첨부·댓글의 id로 물었는데 "페이지를 찾을 수 없다"로
+   * 답하면 그 id가 살아 있다는 뜻이 된다 (FR-2602)
+   */
+  async context(pageId: string, principal: Principal, tx: Db = this.db, state: PageState = 'live', missing: string = NOT_FOUND[state]): Promise<PageContext> {
     const ctx = await this.find(pageId, principal, tx, state);
-    if (!ctx) throw new NotFoundException(NOT_FOUND[state]);
+    if (!ctx) throw new NotFoundException(missing);
     return ctx;
   }
 
   /** 본문·제목·자리·지우기·라벨·첨부를 바꾸기 전에 본다. 읽을 수 없으면 404, 읽기만 되면 403 */
-  async assertWrite(pageId: string, principal: Principal, tx: Db = this.db, state: PageState = 'live'): Promise<PageContext> {
-    const ctx = await this.context(pageId, principal, tx, state);
+  async assertWrite(pageId: string, principal: Principal, tx: Db = this.db, state: PageState = 'live', missing?: string): Promise<PageContext> {
+    const ctx = await this.context(pageId, principal, tx, state, missing);
     if (!ctx.access.canWrite) throw new ForbiddenException('이 스페이스에 쓸 권한이 없다');
     return ctx;
   }
 
   /** 댓글을 쓰고 고치고 지우기 전에 본다 — 편집 제한은 댓글을 막지 않는다 (P23 쟁점 5) */
-  async assertComment(pageId: string, principal: Principal, tx: Db = this.db): Promise<PageContext> {
-    const ctx = await this.context(pageId, principal, tx);
+  async assertComment(pageId: string, principal: Principal, tx: Db = this.db, missing?: string): Promise<PageContext> {
+    const ctx = await this.context(pageId, principal, tx, 'live', missing);
     if (!ctx.access.canComment) throw new ForbiddenException('이 스페이스에 쓸 권한이 없다');
     return ctx;
   }

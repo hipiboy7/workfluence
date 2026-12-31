@@ -196,7 +196,7 @@ describe('권한 (FR-416)', () => {
     const pid = await page(sp.id, me.id);
     const view = await svc.upload(pid, file(), me);
     await db.update(pages).set({ deletedAt: new Date() }).where(eqId(pid));
-    await expect(svc.download(view.id, me)).rejects.toThrow(/페이지를 찾을 수 없다/);
+    await expect(svc.download(view.id, me)).rejects.toThrow(/첨부를 찾을 수 없다/);
   });
 });
 
