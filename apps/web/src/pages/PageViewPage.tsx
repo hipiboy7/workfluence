@@ -11,7 +11,9 @@ import { Comments } from '../components/Comments';
 import { Labels } from '../components/Labels';
 import { MovePage } from '../components/MovePage';
 import { Editor } from '../components/Editor';
-import { CopyIcon, DownloadIcon, MoreIcon, PlusIcon, WideIcon } from '../components/icons';
+import { RestrictDialog } from '../components/RestrictDialog';
+import { inheritedText, pageLockName } from '../components/restrictionText';
+import { CopyIcon, DownloadIcon, LockMark, MoreIcon, PlusIcon, WideIcon } from '../components/icons';
 import { Breadcrumbs, Loading, Notice, Page, PageHeader, useDocumentTitle, useFade, useReadWide, type Crumb } from '../components/ui';
 import { SideSlot } from '../layout/AppLayout';
 import { SpaceSideNav, announceTreeChanged } from '../layout/SpaceSideNav';
@@ -39,7 +41,8 @@ function ancestorsOf(page: PageSummary, pages: readonly PageSummary[]): PageSumm
 
 /**
  * 페이지 보기 (P14 FR-1500·1501·1505 · P17 설계서 J.3.5·J.6 · F-030 시안 B). 쓸 수 있으면 **하위 페이지**(→ 스페이스 화면의 새 페이지 칸,
- * 부모를 골라 둔 채)와 더 보기 메뉴의 **옮기기**·**삭제**가 보인다 — 보이는 조건은 응답의 `access`다(P2 FR-345).
+ * 부모를 골라 둔 채)와 더 보기 메뉴의 **옮기기**·**삭제**가 보인다 — 보이는 조건은 **페이지 응답의 `access`** 다(P23 E절 — 공간에 쓸 수 있어도 편집을 제한한
+ * 페이지는 고치지 못하고 댓글만 단다). 하위 페이지만 공간의 `access`를 본다 — 편집을 제한한 페이지 아래에도 만든다(P23 A.1-7).
  *
  * - 왼쪽 칸은 스페이스 문맥(페이지 트리), 본문(.doc-main, 760px 중앙 단일 왼쪽 선, 넓게 보기면 1200px) 안에 빵부스러기·자주 쓰는 조치(편집 · 하위 페이지 ·
  *   넓게 보기 · 문서 더 보기 메뉴) → h1 → 메타 "버전 N · 시각 · 이력 보기" → 본문 → 라벨 → 첨부 → 댓글 → 템플릿(관리자)이 놓인다.
@@ -61,6 +64,7 @@ export function PageViewPage() {
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   useFade(copyStatus, setCopyStatus);
   const [moving, setMoving] = useState(false);
+  const [restricting, setRestricting] = useState(false);
   const [activeToc, setActiveToc] = useState(0);
   const [wide, toggleWide] = useReadWide();
   // 본문 영역만 가리킨다 — 댓글 안의 `.editor.readonly` 제목이 목차 번호에 섞이지 않게 한다
@@ -79,6 +83,7 @@ export function PageViewPage() {
     // 트리에서 다른 페이지로 가면 이 화면은 그대로 있고 주소만 바뀐다 — 앞 페이지의 칸·오류를 닫고, 늦게 온 앞 페이지의 응답은 버린다
     let alive = true;
     setMoving(false);
+    setRestricting(false);
     setActionError(null);
     setCopyStatus(null);
     setActiveToc(0);
@@ -239,7 +244,10 @@ export function PageViewPage() {
     );
   }
 
-  const canWrite = here?.space.access.canWrite ?? false;
+  const { canWrite, canComment, canRestrict } = current.access;
+  const canAddChild = here?.space.access.canWrite ?? false;
+  const lock = pageLockName(current);
+  const inherited = inheritedText(current.inheritedFrom);
   // 지우는 것은 **그린 페이지**다 — 주소의 id가 아니라 화면에 제목이 보이는 그 페이지
   const remove = () =>
     void api(`/api/pages/${current.id}`, { method: 'DELETE' })
@@ -248,6 +256,20 @@ export function PageViewPage() {
         nav(`/spaces/${current.spaceId}`);
       })
       .catch((e: unknown) => setActionError(e instanceof Error ? e.message : String(e)));
+
+  // 제한을 바꾼 뒤 — 자물쇠와 할 수 있는 일이 바뀌었으니 페이지와 트리를 다시 받는다. 그 사이 다른 페이지로 갔으면 `current`가 가린다
+  const restricted = () => {
+    setRestricting(false);
+    setActionError(null);
+    setCopyStatus('제한을 바꿨다.');
+    announceTreeChanged(current.spaceId);
+    void Promise.all([api<PageView>(`/api/pages/${current.id}`), api<PageSummary[]>(`/api/pages?spaceId=${encodeURIComponent(current.spaceId)}`)])
+      .then(([p, pages]) => {
+        setPage((prev) => (prev?.id === p.id ? p : prev));
+        setCtx((prev) => (prev?.space.id === p.spaceId ? { ...prev, pages } : prev));
+      })
+      .catch((e: unknown) => setActionError(e instanceof Error ? e.message : String(e)));
+  };
 
   const copyAs = async (kind: 'text' | 'markdown') => {
     setCopyStatus(null);
@@ -279,14 +301,14 @@ export function PageViewPage() {
             <Breadcrumbs items={crumbs} />
             <div className="actions doc-primary-actions">
               {canWrite && (
-                <>
-                  <Link className="btn primary sm" to={`/pages/${id}/edit`}>
-                    편집
-                  </Link>
-                  <Link className="btn ghost sm" to={`/spaces/${page.spaceId}?parent=${encodeURIComponent(id)}#new-page`}>
-                    <PlusIcon /> 하위 페이지
-                  </Link>
-                </>
+                <Link className="btn primary sm" to={`/pages/${id}/edit`}>
+                  편집
+                </Link>
+              )}
+              {canAddChild && (
+                <Link className="btn ghost sm" to={`/spaces/${page.spaceId}?parent=${encodeURIComponent(id)}#new-page`}>
+                  <PlusIcon /> 하위 페이지
+                </Link>
               )}
               <button type="button" className="quiet sm" aria-pressed={wide} onClick={toggleWide}>
                 <WideIcon /> 넓게 보기
@@ -330,6 +352,19 @@ export function PageViewPage() {
                     {canWrite && (
                       <>
                         <div className="menu-divider" role="separator" />
+                        {canRestrict && (
+                          <button
+                            role="menuitem"
+                            type="button"
+                            className="menu-item"
+                            onClick={() => {
+                              close();
+                              setRestricting(true);
+                            }}
+                          >
+                            제한
+                          </button>
+                        )}
                         <button
                           role="menuitem"
                           type="button"
@@ -379,7 +414,13 @@ export function PageViewPage() {
             </div>
           )}
 
-          <h1>{page.title}</h1>
+          {restricting && canRestrict && me && <RestrictDialog pageId={current.id} spaceId={current.spaceId} meId={me.id} onSaved={restricted} onClose={() => setRestricting(false)} />}
+
+          <div className="doc-title">
+            <h1>{page.title}</h1>
+            {lock && <LockMark name={lock} size={18} />}
+          </div>
+          {inherited && <p className="doc-inherited">{inherited}</p>}
           <p className="doc-meta doc-meta-b">
             버전 {page.currentVersionNo} · <time dateTime={page.updatedAt}>{new Date(page.updatedAt).toLocaleString('ko-KR')}</time> ·{' '}
             <Link to={`/pages/${id}/history`}>이력 보기</Link>
@@ -390,7 +431,7 @@ export function PageViewPage() {
           </div>
           <Labels pageId={id} canWrite={canWrite} />
           <Attachments pageId={id} canWrite={canWrite} />
-          <Comments pageId={id} canWrite={canWrite} />
+          <Comments pageId={id} canWrite={canComment} />
           {isAdmin && <TemplateFromPage page={page} />}
         </article>
 

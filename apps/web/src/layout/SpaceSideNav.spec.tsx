@@ -81,6 +81,35 @@ describe('PageTree — 펼치기·접기와 지금 페이지 (FR-1853)', () => {
     expect(screen.getByRole('link', { name: '문서' }).closest('li')!.style.marginLeft).toBe('0px');
   });
 
+  it('**제한한 줄의 자물쇠** — 직접 건 것은 단계를, 물려받은 줄은 가장 가까운 상위의 이름을 말한다. 링크의 이름은 제목 그대로다 (P23 FR-2609)', () => {
+    const as = (id: string, restriction: PageSummary['restriction']) => (p: PageSummary) => (p.id === id ? { ...p, restriction } : p);
+    render(
+      <MemoryRouter>
+        <PageTree pages={PAGES.map(as('p0', 'view')).map(as('p2', 'edit'))} />
+      </MemoryRouter>,
+    );
+    const lockOf = (title: string) => within(screen.getByRole('link', { name: title }).closest<HTMLElement>('.tree-row')!).queryByRole('img')?.getAttribute('aria-label');
+    expect(lockOf('문서')).toBe('보기 제한');
+    expect(lockOf('회의록')).toBe('상위 페이지 ‘문서’에서 물려받은 보기 제한');
+    expect(lockOf('월요일')).toBe('상위 페이지 ‘문서’에서 물려받은 보기 제한');
+    expect(lockOf('주간')).toBe('편집 제한');
+    cleanup();
+    // 가까운 상위가 먼저다. 편집 제한은 물려주지 않는다
+    render(
+      <MemoryRouter>
+        <PageTree pages={PAGES.map(as('p0', 'view')).map(as('p1', 'view'))} />
+      </MemoryRouter>,
+    );
+    expect(lockOf('월요일')).toBe('상위 페이지 ‘회의록’에서 물려받은 보기 제한');
+    cleanup();
+    render(
+      <MemoryRouter>
+        <PageTree pages={PAGES.map(as('p0', 'edit'))} />
+      </MemoryRouter>,
+    );
+    expect(lockOf('회의록')).toBeUndefined();
+  });
+
   it('**지금 페이지만 aria-current="page"**', () => {
     renderTree('p1');
     expect(screen.getByRole('link', { name: '회의록' }).getAttribute('aria-current')).toBe('page');

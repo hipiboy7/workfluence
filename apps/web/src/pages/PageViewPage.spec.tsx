@@ -52,11 +52,24 @@ vi.mock('../components/Editor', () => ({
   },
   EMPTY_DOC: { type: 'doc', content: [] },
 }));
-vi.mock('../components/Labels', () => ({ Labels: () => null }));
-vi.mock('../components/Attachments', () => ({ Attachments: () => null }));
+/** 라벨·첨부·댓글이 받은 쓰기 권한 — 셋의 화면은 각자의 시험이 본다 */
+let passed: Record<string, boolean> = {};
+vi.mock('../components/Labels', () => ({
+  Labels: ({ canWrite }: { canWrite: boolean }) => {
+    passed.labels = canWrite;
+    return null;
+  },
+}));
+vi.mock('../components/Attachments', () => ({
+  Attachments: ({ canWrite }: { canWrite: boolean }) => {
+    passed.attachments = canWrite;
+    return null;
+  },
+}));
 vi.mock('../components/Comments', () => ({
-  Comments: () =>
-    mockCommentHeading ? (
+  Comments: ({ canWrite }: { canWrite: boolean }) => {
+    passed.comments = canWrite;
+    return mockCommentHeading ? (
       <section aria-label="댓글">
         <div className="editor readonly">
           <div className="ProseMirror">
@@ -64,7 +77,8 @@ vi.mock('../components/Comments', () => ({
           </div>
         </div>
       </section>
-    ) : null,
+    ) : null;
+  },
 }));
 vi.mock('../components/TemplateFromPage', () => ({ TemplateFromPage: () => null }));
 vi.mock('../components/MovePage', () => ({
@@ -108,6 +122,7 @@ const summary = (id: string, parentId: string | null, title: string): PageSummar
 let tree: PageSummary[] = [];
 let canWrite = true;
 let pageStatus = 200;
+let deleteRefused: string | null = null;
 type Call = { method: string; url: string };
 let calls: Call[] = [];
 const space = (): SpaceView =>
@@ -125,6 +140,8 @@ const json = (status: number, body: unknown) =>
 beforeEach(() => {
   canWrite = true;
   pageStatus = 200;
+  deleteRefused = null;
+  passed = {};
   mockCommentHeading = false;
   page = basePage;
   tree = [summary('p1', null, '회의록')];
@@ -135,7 +152,15 @@ beforeEach(() => {
     const method = init?.method ?? 'GET';
     calls.push({ method, url });
     if (url === '/api/auth/me') return Promise.resolve(json(200, me));
-    if (method === 'DELETE' && url === '/api/pages/p1') return Promise.resolve(json(200, { ok: true }));
+    if (method === 'DELETE' && url === '/api/pages/p1') return Promise.resolve(deleteRefused ? json(400, { message: deleteRefused }) : json(200, { ok: true }));
+    if (url === '/api/pages/p1/restriction' && method === 'PUT') {
+      const { level } = JSON.parse(String(init?.body)) as { level: PageView['restriction'] };
+      page = { ...page, restriction: level };
+      tree = tree.map((p) => (p.id === 'p1' ? { ...p, restriction: level } : p));
+      return Promise.resolve(json(200, { level, inheritedFrom: [], canRestrict: true, people: [] }));
+    }
+    if (url === '/api/pages/p1/restriction') return Promise.resolve(json(200, { level: page.restriction, inheritedFrom: page.inheritedFrom, canRestrict: true, people: [] }));
+    if (url === '/api/spaces/s1/members') return Promise.resolve(json(200, []));
     if (url === '/api/pages/p1') return Promise.resolve(pageStatus === 200 ? json(200, page) : json(pageStatus, { message: '페이지를 찾을 수 없다' }));
     if (url === '/api/spaces/s1') return Promise.resolve(json(200, space()));
     if (url === '/api/pages?spaceId=s1') return Promise.resolve(json(200, tree));
@@ -177,6 +202,7 @@ describe('PageViewPage — 하위 페이지·옮기기 (FR-1505 · F-030)', () =
 
   it('**쓸 수 없으면 쓰기 조치가 없다** — viewer·중지된 스페이스', async () => {
     canWrite = false;
+    page = { ...basePage, access: { canRead: true, canWrite: false, canComment: false, canRestrict: false } };
     renderPage();
     await screen.findByRole('heading', { name: '회의록' });
     expect((await crumbs()).getByRole('link', { name: '운영팀' })).toBeTruthy();
@@ -187,6 +213,74 @@ describe('PageViewPage — 하위 페이지·옮기기 (FR-1505 · F-030)', () =
     expect(within(menu).queryByRole('menuitem', { name: '삭제' })).toBeNull();
     // 읽기 도구(내보내기·복사)는 남는다
     expect(within(menu).getByRole('menuitem', { name: 'HTML로 내보내기' })).toBeTruthy();
+  });
+});
+
+describe('PageViewPage — 페이지 제한 (P23 E절)', () => {
+  it('**제한이 없으면 자물쇠도 물려받은 글도 없다**', async () => {
+    renderPage();
+    await screen.findByRole('heading', { level: 1, name: '회의록' });
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.queryByText(/물려받았다/)).toBeNull();
+  });
+
+  it('**제목 옆 자물쇠는 이름을 갖고, 제목의 접근 이름은 제목 그대로다** (FR-2609)', async () => {
+    page = { ...basePage, restriction: 'edit' };
+    tree = [{ ...summary('p1', null, '회의록'), restriction: 'edit' }];
+    renderPage();
+    const h1 = await screen.findByRole('heading', { level: 1, name: '회의록' });
+    expect(within(h1.parentElement!).getByRole('img', { name: '편집 제한' })).toBeTruthy();
+    expect(h1.querySelector('[role="img"]')).toBeNull();
+    expect(screen.queryByText(/물려받았다/)).toBeNull();
+  });
+
+  it('**물려받기만 했으면 그렇게 말하고 상위의 이름을 적는다** (FR-2609)', async () => {
+    page = { ...basePage, inheritedFrom: [{ id: 'a', title: '가' }, { id: 'b', title: '나' }] };
+    renderPage();
+    const h1 = await screen.findByRole('heading', { level: 1, name: '회의록' });
+    expect(within(h1.parentElement!).getByRole('img', { name: '물려받은 보기 제한' })).toBeTruthy();
+    expect(screen.getByText('상위 페이지 ‘가’, ‘나’의 제한을 물려받았다.')).toBeTruthy();
+  });
+
+  it('**고칠 수 없고 댓글만 다는 사람** — 편집·옮기기·삭제·제한이 없고 댓글만 쓴다. 하위 페이지는 공간의 권한이라 남는다 (A.1-7)', async () => {
+    page = { ...basePage, restriction: 'edit', access: { canRead: true, canWrite: false, canComment: true, canRestrict: false } };
+    renderPage();
+    expect(await screen.findByRole('link', { name: '하위 페이지' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: '편집' })).toBeNull();
+    const menu = await openMoreMenu();
+    for (const name of ['제한', '옮기기', '삭제']) expect(within(menu).queryByRole('menuitem', { name })).toBeNull();
+    expect(passed).toEqual({ labels: false, attachments: false, comments: true });
+  });
+
+  it('**제한을 걸 수 없으면 메뉴에 없다** — 고칠 수는 있는 개인 공간', async () => {
+    page = { ...basePage, access: { ...basePage.access, canRestrict: false } };
+    renderPage();
+    const menu = await openMoreMenu();
+    expect(within(menu).queryByRole('menuitem', { name: '제한' })).toBeNull();
+    expect(within(menu).getByRole('menuitem', { name: '옮기기' })).toBeTruthy();
+  });
+
+  it('**제한을 바꾸면 닫고 말하고, 페이지와 트리를 다시 받아 자물쇠를 그린다** — 초점은 더 보기 단추로', async () => {
+    renderPage();
+    const menu = await openMoreMenu();
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '제한' }));
+    const dialog = await screen.findByRole('dialog', { name: '페이지 제한' });
+    fireEvent.click(await within(dialog).findByRole('radio', { name: '보기 제한' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    expect((await screen.findByText('제한을 바꿨다.')).getAttribute('role')).toBe('status');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // 제목 옆과 왼쪽 트리 두 곳
+    await waitFor(() => expect(screen.getAllByRole('img', { name: '보기 제한' })).toHaveLength(2));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '문서 더 보기' }));
+  });
+
+  it('**볼 수 없는 하위 때문에 지우지 못하면 서버의 까닭을 그대로 보인다** — 화면을 떠나지 않는다', async () => {
+    deleteRefused = '볼 수 없는 하위 페이지가 있다 — 공간의 주인에게 묻는다';
+    renderPage();
+    const menu = await openMoreMenu();
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '삭제' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(deleteRefused);
+    expect(screen.getByRole('heading', { level: 1, name: '회의록' })).toBeTruthy();
   });
 });
 
@@ -249,7 +343,7 @@ describe('PageViewPage — 머리 줄 · 글 칸 · 자동 목차 (P17 J.3.5·J.
   it('**넓게 보기** — 누르면 글 칸이 넓어지고 눌린 상태를 말한다. 브라우저가 기억한다', async () => {
     renderPage();
     const button = await screen.findByRole('button', { name: '넓게 보기' });
-    const doc = screen.getByRole('heading', { level: 1 }).parentElement!;
+    const doc = screen.getByRole('heading', { level: 1 }).closest('article')!;
     expect(button.getAttribute('aria-pressed')).toBe('false');
     expect(doc.className).toBe('doc doc-main');
     fireEvent.click(button);

@@ -154,11 +154,20 @@ export const ExternalIcon = () => (
   </Svg>
 );
 
-export const LockIcon = () => (
-  <Svg size={16}>
+export const LockIcon = ({ size = 16 }: { size?: number }) => (
+  <Svg size={size}>
     <rect x="5" y="11" width="14" height="10" rx="2" />
     <path d="M8 11V7a4 4 0 0 1 8 0v4" />
   </Svg>
+);
+
+/**
+ * 제한 자물쇠 (P23 FR-2609) — 이름을 품은 그림이다. **제목과 링크의 바깥에 둔다** — 안에 두면 그 접근 이름에 섞인다
+ */
+export const LockMark = ({ name, size }: { name: string; size?: number }) => (
+  <span className="lock-mark" role="img" aria-label={name} title={name}>
+    <LockIcon size={size} />
+  </span>
 );
 
 export const UserIcon = () => (
