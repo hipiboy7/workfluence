@@ -13,11 +13,11 @@ import { CSRF_HEADER, can, isPublicApiPath, grantsForRole, type Action, type Del
 import type { Request } from 'express';
 // 타입 확장(declare module)을 하려면 그 모듈이 먼저 로드돼야 한다. Request.session도 여기서 붙는다
 import 'express-session';
-import { setRequestUser } from '../common/request-context';
 import { APP_ENV, type AppEnvToken } from '../config/config.module';
 import type { UserRow } from '../db/schema';
 import { SettingsService } from '../settings/settings.service';
 import { UsersService } from '../users/users.service';
+import { checkSession, type SessionRefusal } from './session-check';
 
 /**
  * 인증·권한 가드 (P1_설계서_Auth 0절·4절·7절).
@@ -81,6 +81,12 @@ export const CurrentUser = createParamDecorator((_d: unknown, ctx: ExecutionCont
   return req.user;
 });
 
+const SESSION_REFUSED: Record<SessionRefusal, string> = {
+  none: '로그인이 필요하다',
+  expired: '세션이 만료됐다 (절대 타임아웃)',
+  inactive: '사용 가능한 계정이 아니다',
+};
+
 @Injectable()
 export class AuthGuard implements CanActivate {
   constructor(
@@ -94,29 +100,10 @@ export class AuthGuard implements CanActivate {
     if (this.reflector.getAllAndOverride<boolean>(PUBLIC_KEY, [ctx.getHandler(), ctx.getClass()])) return true;
 
     const req = ctx.switchToHttp().getRequest<Request & { user?: SessionUser }>();
-    const session = req.session;
-    if (!session?.userId) throw new UnauthorizedException('로그인이 필요하다');
-
-    // 절대 타임아웃은 쿠키 maxAge로 못 지킨다 — rolling이 갱신해 버린다 (FR-223)
-    // **운영이 조절한 값을 쓴다** (FR-521). 기동 시점 값이 아니라 지금 값이다
-    const policy = await this.settings.get();
-    // 유휴 시간은 쿠키 maxAge다. 기동 시점에 한 번 정해지므로 **요청마다 다시 얹는다** —
-    // 안 그러면 관리 화면에서 바꿔도 이미 뜬 서버에서는 영영 안 먹는다
-    if (session.cookie) session.cookie.maxAge = policy.sessionIdleMinutes * 60_000;
-    const absoluteMs = policy.sessionAbsoluteHours * 3600_000;
-    if (!session.createdAt || Date.now() - session.createdAt > absoluteMs) {
-      await new Promise<void>((resolve) => session.destroy(() => resolve()));
-      throw new UnauthorizedException('세션이 만료됐다 (절대 타임아웃)');
-    }
-
-    const user = await this.users.findById(session.userId);
-    if (!user || user.status !== 'active') {
-      await new Promise<void>((resolve) => session.destroy(() => resolve()));
-      throw new UnauthorizedException('사용 가능한 계정이 아니다');
-    }
+    const checked = await checkSession(req.session, this.users, this.settings);
+    if (!checked.ok) throw new UnauthorizedException(SESSION_REFUSED[checked.reason]);
+    const user = checked.user;
     req.user = toSessionUser(user);
-    // 그 뒤의 로그 줄에 사용자가 실린다 (P11 FR-1211)
-    setRequestUser(user.id);
 
     const allowPending = this.reflector.getAllAndOverride<boolean>(ALLOW_PENDING_PW_KEY, [ctx.getHandler(), ctx.getClass()]);
     if (user.mustChangePassword && !allowPending) {

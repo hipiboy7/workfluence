@@ -54,8 +54,8 @@ export const DOCK = {
 } as const;
 
 /**
- * 호스트가 스스로 답할 때의 코드·상태·문장 (규격 5.4). **아래 넷은 규격의 표에 없는 것을 더했다**(규격 11절 — 더하기만 하는 변화): `NOT_FOUND`·`BAD_PATH`·
- * `METHOD`는 규격 5.1이 상태만 정하고 코드를 적지 않았고, `TOO_MANY`는 동시 연결 상한이다. 문장은 모듈의 화면이 그대로 보일 수 있어 높임말이다
+ * 호스트가 스스로 답할 때의 코드·상태·문장 (규격 5.4). **아래 다섯은 규격의 표에 없는 것을 더했다**(규격 11절 — 더하기만 하는 변화): `NOT_FOUND`·`BAD_PATH`·
+ * `METHOD`는 규격 5.1이 상태만 정하고 코드를 적지 않았고, `INTERNAL`은 우리 쪽 결함(세션을 읽지 못함), `TOO_MANY`는 동시 연결 상한이다. 문장은 모듈의 화면이 그대로 보일 수 있어 높임말이다
  */
 export const DOCK_ERRORS = {
   OFF: { status: 404, message: '도우미를 쓰지 않습니다.' },
@@ -69,6 +69,7 @@ export const DOCK_ERRORS = {
   NOT_FOUND: { status: 404, message: '없는 주소입니다.' },
   BAD_PATH: { status: 400, message: '주소가 올바르지 않습니다.' },
   METHOD: { status: 405, message: '받지 않는 요청 방식입니다.' },
+  INTERNAL: { status: 500, message: '잠시 뒤에 다시 해 주세요.' },
   TOO_MANY: { status: 429, message: '도우미를 너무 많이 열어 두었습니다. 다른 탭을 닫고 다시 해 주세요.' },
 } as const;
 export type DockErrorCode = keyof typeof DOCK_ERRORS;

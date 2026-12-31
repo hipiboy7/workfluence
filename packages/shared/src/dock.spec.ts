@@ -36,11 +36,11 @@ describe('DOCK — 규격이 정한 값', () => {
     expect([DOCK.contract, DOCK.prefix, DOCK.bodyMaxBytes, DOCK.readyTimeoutMs, DOCK.maxPerUser]).toEqual([1, '/dock', 20_971_520, 20_000, 8]);
   });
 
-  it('호스트가 스스로 답하는 코드와 상태 — 규격 5.4의 여덟과 우리가 더한 넷', () => {
+  it('호스트가 스스로 답하는 코드와 상태 — 규격 5.4의 여덟과 우리가 더한 다섯', () => {
     const status = Object.fromEntries(Object.entries(DOCK_ERRORS).map(([k, v]) => [k, v.status]));
     expect(status).toEqual({
       OFF: 404, AUTH: 401, FORBIDDEN: 403, CSRF: 403, TOO_LARGE: 413, UPSTREAM_DOWN: 502, BAD_UPSTREAM: 502, UPSTREAM_TIMEOUT: 504,
-      NOT_FOUND: 404, BAD_PATH: 400, METHOD: 405, TOO_MANY: 429,
+      NOT_FOUND: 404, BAD_PATH: 400, METHOD: 405, INTERNAL: 500, TOO_MANY: 429,
     });
     for (const e of Object.values(DOCK_ERRORS)) expect(e.message.length).toBeGreaterThan(0);
   });
