@@ -331,6 +331,28 @@ describe('흐름', () => {
     expect((await call('/api/llm/ask', { method: 'POST', body: Buffer.alloc(3 * 1024 * 1024, 0x20), headers: { [CSRF_HEADER]: '1', cookie: alice.cookie, 'content-type': 'application/json' } })).status).toBe(413);
   });
 
+  it('H-08 **본문을 다 보낸 뒤에야 답을 읽는 쪽(nginx)도 413을 받는다** — 본문이 오는 중에 연결을 닫으면 RST가 이미 보낸 답을 지워 502가 된다', async () => {
+    const size = 25 * 1024 * 1024;
+    const send = (path: string, cookie: string) =>
+      new Promise<string>((ok) => {
+        let got = '';
+        const s = connect({ port: on.port, host: '127.0.0.1' });
+        s.on('error', (e) => ok(`${got}오류 ${e.message}`));
+        s.on('close', () => ok(got));
+        s.pause();
+        s.write(`POST ${path} HTTP/1.1\r\nHost: 127.0.0.1:${on.port}\r\nCookie: ${cookie}\r\nX-Dock-Csrf: 1\r\nContent-Length: ${size}\r\nConnection: close\r\n\r\n`);
+        s.write(Buffer.alloc(size), () => {
+          s.on('data', (d) => (got += d.toString()));
+          s.resume();
+        });
+      });
+    const big = await send('/dock/api/files', alice.cookie);
+    expect(big).toMatch(/^HTTP\/1\.1 413 /);
+    expect(big).toContain('"dockError":"TOO_LARGE"');
+    expect(await send('/dock/api/files', 'x=1')).toMatch(/^HTTP\/1\.1 401 /);
+    expect(mod.relayed()).toEqual([]);
+  });
+
   it('본문이 없는 `POST`·`DELETE`와 `HEAD`가 매달리지 않는다', async () => {
     const h = { ...csrf, cookie: alice.cookie };
     const raw = (method: string) =>

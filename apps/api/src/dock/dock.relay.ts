@@ -46,6 +46,9 @@ type Slot = {
 
 const READS = new Set(['GET', 'HEAD']);
 
+/** 답을 먼저 마친 요청의 남은 본문을 읽어 버리는 시간. 넘으면 연결을 닫는다 — 끝없는 본문에 매이지 않게 */
+const DRAIN_MS = 10_000;
+
 /**
  * 도킹의 중계 (P25_설계서_Dock C절, 규격 5절). `/dock/…`를 받아 세션을 보고 머리말을 새로 만들어 모듈에 흘려보내고, 답을 오는 대로 돌려준다.
  *
@@ -234,7 +237,13 @@ export class DockRelay implements OnModuleInit, OnModuleDestroy {
       r.on('close', () => {
         if (!r.complete) fail('UPSTREAM_DOWN');
       });
-      r.pipe(res);
+      // 모듈이 본문을 다 받지 않고 답을 마쳤을 수 있다 — 남은 본문은 더 넘기지 않는다
+      r.on('end', () => {
+        if (done) return;
+        finish();
+        endAfterBody(req, res);
+      });
+      r.pipe(res, { end: false });
     });
 
     wait();
@@ -296,8 +305,11 @@ export class DockRelay implements OnModuleInit, OnModuleDestroy {
     res.statusCode = status;
     res.setHeader(DOCK.headers.from, DOCK.fromHost);
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.end(JSON.stringify({ dockError: code, message }));
+    const body = JSON.stringify({ dockError: code, message });
+    res.setHeader('Content-Length', Buffer.byteLength(body));
+    res.write(body);
     req.resume();
+    endAfterBody(req, res);
   }
 
   /** 질문 한 건 (FR-2808) — 누가·어느 대화·바이트 수·결과 상태. 내용은 우리도 보지 않았다. 실패해도 질문은 갔다(A.1-4) */
@@ -345,6 +357,21 @@ export class DockRelay implements OnModuleInit, OnModuleDestroy {
       }
     }
   }
+}
+
+/**
+ * 답을 다 썼다 — **받는 본문이 남았으면 마저 읽은 뒤에 끝낸다.** 앞의 nginx는 `Connection: close`로 부르고 본문을 모으지 않는다: 본문이 오는 중에 끝내면 Node가
+ * 연결을 닫고 커널이 RST를 보내, nginx는 이미 받은 413을 버리고 502를 낸다(컨테이너 확인에서 25 MiB로 찾았다). 답은 이미 나갔으므로 부르는 쪽은 기다리지 않는다
+ */
+function endAfterBody(req: Request, res: Response): void {
+  if (req.complete || req.destroyed) return void res.end();
+  const timer = setTimeout(end, DRAIN_MS);
+  function end(): void {
+    clearTimeout(timer);
+    if (!res.writableEnded) res.end();
+  }
+  req.once('end', end);
+  req.once('close', end);
 }
 
 /**
