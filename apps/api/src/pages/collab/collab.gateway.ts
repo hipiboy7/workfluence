@@ -195,6 +195,7 @@ export class CollabGateway implements OnModuleInit, OnModuleDestroy {
   private pingTimer?: NodeJS.Timeout;
   private unsubscribeRevoke?: () => void;
   private unsubscribeRecheck?: () => void;
+  private unsubscribeRecheckSpace?: () => void;
   /** 페이지 권한이 바뀌었다는 알림의 수. 붙는 중에 늘었으면 판정이 옛것일 수 있다 (P23 D.4-6) */
   private recheckSeq = 0;
   /**
@@ -236,6 +237,7 @@ export class CollabGateway implements OnModuleInit, OnModuleDestroy {
     // 강제 종료를 눌러도 최대 `WF_COLLAB_RECHECK_MS`만큼 그 사람이 계속 쓴다
     this.unsubscribeRevoke = this.revocation.onRevoke((userId, sid) => this.closeFor(userId, '세션 파기', sid));
     this.unsubscribeRecheck = this.revocation.onRecheckPages((ids) => this.recheckNow(ids));
+    this.unsubscribeRecheckSpace = this.revocation.onRecheckSpace((spaceId) => this.recheckSpaceNow(spaceId));
   }
 
   /** `main.ts`가 부른다. HTTP 서버 하나에 붙어 같은 포트를 쓴다 — nginx 설정이 하나로 끝난다 */
@@ -264,6 +266,7 @@ export class CollabGateway implements OnModuleInit, OnModuleDestroy {
     if (this.pingTimer) clearInterval(this.pingTimer);
     this.unsubscribeRevoke?.();
     this.unsubscribeRecheck?.();
+    this.unsubscribeRecheckSpace?.();
     // **내려가기 전에 남긴다.** 순서를 뒤집으면 마지막 몇 초의 편집이 사라진다
     for (const pageId of [...this.rooms.keys()]) {
       await this.saveIfNeeded(pageId, 'shutdown').catch((e: unknown) => this.log.error(logLine('collab.save_failed', '종료 중 저장 실패', { pageId, trigger: 'shutdown' }, e)));
@@ -832,6 +835,11 @@ export class CollabGateway implements OnModuleInit, OnModuleDestroy {
       for (const m of room.members) m.lastCheckedAt = 0;
       this.track(this.recheck(pageId, room).catch((e: unknown) => this.log.warn(logLine('collab.recheck_failed', '권한 재판정 실패', { pageId }, e))));
     }
+  }
+
+  /** Crew가 바뀌었다 — 그 공간의 열린 방을 모두 `recheckNow`로 본다 (P23 D.4-11). 열린 방이 없어도 부른다: 붙는 중인 연결이 다시 보게 */
+  private recheckSpaceNow(spaceId: string): void {
+    this.recheckNow([...this.rooms].filter(([, room]) => [...room.members].some((m) => m.spaceId === spaceId)).map(([pageId]) => pageId));
   }
 
   /**

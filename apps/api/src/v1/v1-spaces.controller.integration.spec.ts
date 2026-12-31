@@ -2,6 +2,7 @@ import { ForbiddenException, HttpException, NotFoundException } from '@nestjs/co
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { v1AddMemberDto, v1CategoryDto, v1CreateSpaceDto, v1MemberRoleDto, v1SpaceListQuery, v1SpaceStatusDto, v1UpdateSpaceDto } from '@workfluence/shared';
+import { RevocationBus } from '../common/revocation.bus';
 import { AuditService } from '../audit/audit.service';
 import { auditEvents } from '../db/schema';
 import { CategoryUseCases } from '../spaces/categories.usecases';
@@ -29,7 +30,7 @@ beforeAll(async () => {
   spacesSvc = new SpacesService(db);
   const audit = new AuditService(db);
   const cats = new CategoryUseCases(audit, db);
-  spaces = new V1SpacesController(spacesSvc, new SpaceUseCases(spacesSvc, audit, db), cats, userLookup(db));
+  spaces = new V1SpacesController(spacesSvc, new SpaceUseCases(spacesSvc, audit, db, new RevocationBus()), cats, userLookup(db));
   categories = new V1CategoriesController(cats);
 });
 afterAll(closeTestDb);

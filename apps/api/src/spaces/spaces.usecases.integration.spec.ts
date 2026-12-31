@@ -1,6 +1,7 @@
 import { ForbiddenException } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { RevocationBus } from '../common/revocation.bus';
 import { AuditService } from '../audit/audit.service';
 import { auditEvents, spaces } from '../db/schema';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../test/db';
@@ -26,7 +27,7 @@ beforeAll(async () => {
   ({ db } = await openTestDb());
   spacesSvc = new SpacesService(db);
   const audit = new AuditService(db);
-  uc = new SpaceUseCases(spacesSvc, audit, db);
+  uc = new SpaceUseCases(spacesSvc, audit, db, new RevocationBus());
   cats = new CategoryUseCases(audit, db);
 });
 afterAll(closeTestDb);

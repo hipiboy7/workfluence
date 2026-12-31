@@ -220,7 +220,7 @@ beforeAll(async () => {
   const usersSvc = new UsersService(db, new SettingsService(db, loadEnv()), bus);
   c = {
     pages: new V1PagesController(pagesSvc, new PageUseCases(pagesSvc, audit, {} as never, { notify: vi.fn() } as never, new PageAccessService(db, spacesSvc), db, NO_IMAGES, bus), spacesSvc, new PageAccessService(db, spacesSvc), live, usersSvc),
-    spaces: new V1SpacesController(spacesSvc, new SpaceUseCases(spacesSvc, audit, db), cats, usersSvc),
+    spaces: new V1SpacesController(spacesSvc, new SpaceUseCases(spacesSvc, audit, db, bus), cats, usersSvc),
     categories: new V1CategoriesController(cats),
     comments: new V1CommentsController(commentsSvc, new CommentUseCases(commentsSvc, audit, { notify: vi.fn().mockResolvedValue(undefined) } as never, db), usersSvc),
     labels: new V1LabelsController(labelsSvc, new LabelUseCases(labelsSvc, audit, db), pagesSvc, usersSvc),

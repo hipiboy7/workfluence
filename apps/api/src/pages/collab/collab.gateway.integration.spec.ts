@@ -18,6 +18,7 @@ import { PageRestrictionService } from '../page-restriction.service';
 import { PageRestrictionUseCases } from '../page-restriction.usecases';
 import type { SessionUser } from '../../auth/auth.guard';
 import { SpacesService } from '../../spaces/spaces.service';
+import { SpaceUseCases } from '../../spaces/spaces.usecases';
 import { UsersService } from '../../users/users.service';
 import { NO_IMAGES } from '../../test/images';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../../test/db';
@@ -337,7 +338,7 @@ describe('살아 있는 연결의 권한 (P7 FR-800·805)', () => {
     expect(socket.closed?.reason).toBe('계정 비활성');
   });
 
-  it('**스페이스에서 쓰기 권한을 잃으면 끊는다** — Crew에서 빠지는 데는 부를 자리가 없다', async () => {
+  it('**스페이스에서 쓰기 권한을 잃으면 끊는다** — 스페이스 중지는 버스로 오지 않아 주기 재판정이 본다', async () => {
     const other = await mkSession(otherId);
     const { socket } = await attach(otherId, other);
     // 남의 개인 스페이스다 — 애초에 못 들어오지만, 들어온 뒤 잃는 경우를 만든다
@@ -513,6 +514,59 @@ describe('페이지의 제한이 바뀌면 그 자리에서 다시 본다 (P23 D
       Buffer.alloc(0),
     );
     await restriction(teamPageId, 'view');
+    connected(socket);
+    await settled();
+    expect(socket.closed?.code).toBe(1008);
+  });
+
+  /** Crew를 바꾸는 길 그대로 — 화면용 API와 공개 API가 이 유스케이스를 함께 부른다 (D.4-11) */
+  const crew = () => new SpaceUseCases(new SpacesService(db), new AuditService(db), db, bus);
+  const asOwner = () => ({ id: ownerId, role: 'member' }) as SessionUser;
+
+  it('**Crew에서 빼면 그 공간의 열린 연결이 모두 그 자리에서 끊긴다** — 남은 사람과 다른 공간의 연결은 그대로다 (D.4-11)', async () => {
+    const open = [await join(mateId), await join(mateId, parentPageId)];
+    const mine = await join(ownerId);
+    const elsewhere = await attach();
+    await crew().removeMember(spaceId, mateId, asOwner(), { ip: null });
+    await settled();
+    expect(open.map((s) => s.closed)).toEqual([
+      { code: 1008, reason: '쓰기 권한 없음' },
+      { code: 1008, reason: '쓰기 권한 없음' },
+    ]);
+    expect([mine.closed, elsewhere.socket.closed]).toEqual([null, null]);
+  });
+
+  it('**읽기만 하는 자리로 내리면 끊기고, 고칠 수 있는 채로면 그대로다** (D.4-11)', async () => {
+    const mate = await join(mateId);
+    await crew().changeMemberRole(spaceId, mateId, 'editor', asOwner(), { ip: null });
+    await settled();
+    expect(mate.closed).toBeNull();
+    await crew().changeMemberRole(spaceId, mateId, 'viewer', asOwner(), { ip: null });
+    await settled();
+    expect(mate.closed?.code).toBe(1008);
+  });
+
+  it('**빼기가 거절되면 끊지 않는다** — 커밋된 뒤에만 부른다', async () => {
+    const mine = await join(ownerId);
+    const recheck = vi.spyOn(bus, 'recheckSpace');
+    await expect(crew().removeMember(spaceId, ownerId, asOwner(), { ip: null })).rejects.toThrow();
+    await settled();
+    expect(recheck).not.toHaveBeenCalled();
+    expect(mine.closed).toBeNull();
+  });
+
+  it('**붙는 중에 Crew에서 빠지면 붙자마자 끊긴다** — 열린 방이 없어도 알림이 닿는다 (D.4-11)', async () => {
+    const socket = fakeSocket();
+    let connected!: (ws: unknown) => void;
+    const inside = gw as unknown as { wss: unknown; upgrade(req: unknown, socket: unknown, head: Buffer): Promise<void> };
+    inside.wss = { handleUpgrade: (_q: unknown, _s: unknown, _h: unknown, cb: (ws: unknown) => void) => (connected = cb), close: () => undefined };
+    const cookie = `${SESSION_COOKIE}=${encodeURIComponent(`s:${sign(await mkSession(mateId), env.WF_SESSION_SECRET)}`)}`;
+    await inside.upgrade(
+      { url: `/api/ws/pages/${teamPageId}?${COLLAB_SCHEMA_PARAM}=${DOCUMENT_SCHEMA_VERSION}`, headers: { host: 'wiki.example.internal', origin: 'https://wiki.example.internal', cookie }, socket: {} },
+      { on: () => undefined, once: () => undefined, write: () => undefined, destroy: () => undefined },
+      Buffer.alloc(0),
+    );
+    await crew().removeMember(spaceId, mateId, asOwner(), { ip: null });
     connected(socket);
     await settled();
     expect(socket.closed?.code).toBe(1008);

@@ -75,3 +75,18 @@ describe('RevocationBus — 페이지의 권한이 바뀌었다 (P23 D.4-6)', ()
     expect(seen).toEqual([['p1', 'p2']]);
   });
 });
+
+describe('RevocationBus — 공간의 Crew가 바뀌었다 (P23 D.4-11)', () => {
+  it('공간 id를 구독자에게 알리고, 던지는 구독자는 삼킨다', () => {
+    const bus = new RevocationBus();
+    const seen: string[] = [];
+    bus.onRecheckSpace(() => {
+      throw new Error('듣는 쪽의 사정');
+    });
+    const off = bus.onRecheckSpace((id) => seen.push(id));
+    expect(() => bus.recheckSpace('s1')).not.toThrow();
+    off();
+    bus.recheckSpace('s2');
+    expect(seen).toEqual(['s1']);
+  });
+});
