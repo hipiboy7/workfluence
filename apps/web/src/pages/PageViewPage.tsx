@@ -65,6 +65,9 @@ export function PageViewPage() {
   useFade(copyStatus, setCopyStatus);
   const [moving, setMoving] = useState(false);
   const [restricting, setRestricting] = useState(false);
+  // 지금 주소의 페이지 — 늦게 끝난 저장이 어느 화면에서 시작했는지 견준다
+  const shownRef = useRef(id);
+  shownRef.current = id;
   const [activeToc, setActiveToc] = useState(0);
   const [wide, toggleWide] = useReadWide();
   // 본문 영역만 가리킨다 — 댓글 안의 `.editor.readonly` 제목이 목차 번호에 섞이지 않게 한다
@@ -257,18 +260,23 @@ export function PageViewPage() {
       })
       .catch((e: unknown) => setActionError(e instanceof Error ? e.message : String(e)));
 
-  // 제한을 바꾼 뒤 — 자물쇠와 할 수 있는 일이 바뀌었으니 페이지와 트리를 다시 받는다. 그 사이 다른 페이지로 갔으면 `current`가 가린다
+  // 제한을 바꾼 뒤 — 자물쇠와 할 수 있는 일이 바뀌었으니 페이지와 트리를 다시 받는다. **그 사이 다른 페이지로 갔으면** 알림도 오류도 그 화면의 것이
+  // 아니다 — 트리만 새로 그린다(왼쪽 칸은 이 화면이 넘긴 트리를 쓴다)
   const restricted = () => {
-    setRestricting(false);
-    setActionError(null);
-    setCopyStatus('제한을 바꿨다.');
+    const here = () => shownRef.current === current.id;
+    if (here()) {
+      setActionError(null);
+      setCopyStatus('제한을 바꿨다.');
+    }
     announceTreeChanged(current.spaceId);
     void Promise.all([api<PageView>(`/api/pages/${current.id}`), api<PageSummary[]>(`/api/pages?spaceId=${encodeURIComponent(current.spaceId)}`)])
       .then(([p, pages]) => {
         setPage((prev) => (prev?.id === p.id ? p : prev));
         setCtx((prev) => (prev?.space.id === p.spaceId ? { ...prev, pages } : prev));
       })
-      .catch((e: unknown) => setActionError(e instanceof Error ? e.message : String(e)));
+      .catch((e: unknown) => {
+        if (here()) setActionError(e instanceof Error ? e.message : String(e));
+      });
   };
 
   const copyAs = async (kind: 'text' | 'markdown') => {

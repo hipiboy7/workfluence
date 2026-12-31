@@ -274,6 +274,53 @@ describe('PageViewPage — 페이지 제한 (P23 E절)', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '문서 더 보기' }));
   });
 
+  it.each([
+    ['되었으면', 200],
+    ['막혔으면', 409],
+  ])('**저장이 끝나기 전에 다른 페이지로 가면 그 결과가 새 페이지에 닿지 않는다** — %s', async (_what, status) => {
+    tree = [summary('p1', null, '회의록'), summary('p2', null, '주간 보고')];
+    let answer: () => void = () => undefined;
+    const base = globalThis.fetch;
+    globalThis.fetch = vi.fn((input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/pages/p2') return Promise.resolve(json(200, { ...basePage, id: 'p2', title: '주간 보고' }));
+      if (url === '/api/pages/p2/restriction') return Promise.resolve(json(200, { level: 'none', inheritedFrom: [], canRestrict: true, people: [] }));
+      if (url === '/api/pages/p1/restriction' && init?.method === 'PUT') {
+        return new Promise<Response>((r) => {
+          answer = () => {
+            if (status === 200) tree = [{ ...tree[0]!, restriction: 'view' }, tree[1]!];
+            r(json(status, { message: '그 사이 다른 사람이 제한을 바꿨다' }));
+          };
+        });
+      }
+      return base(input as RequestInfo, init);
+    }) as unknown as typeof fetch;
+    const changed = vi.fn();
+    window.addEventListener(TREE_CHANGED, changed);
+    try {
+      renderPage();
+      fireEvent.click(within(await openMoreMenu()).getByRole('menuitem', { name: '제한' }));
+      fireEvent.click(await screen.findByRole('radio', { name: '보기 제한' }));
+      fireEvent.click(screen.getByRole('button', { name: '저장' }));
+      fireEvent.click(screen.getByRole('link', { name: '주간 보고', hidden: true }));
+      await screen.findByRole('heading', { level: 1, name: '주간 보고', hidden: true });
+      // 새 페이지에서 연 대화상자를 앞 페이지의 저장이 닫지 않는다
+      fireEvent.click(within(await openMoreMenu()).getByRole('menuitem', { name: '제한' }));
+      await screen.findByRole('radio', { name: '보기 제한' });
+      await act(async () => {
+        answer();
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      if (status === 200) await waitFor(() => expect(screen.getByRole('img', { name: '보기 제한', hidden: true })).toBeTruthy());
+      expect(changed).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+      expect(screen.getByRole('dialog', { name: '페이지 제한' })).toBeTruthy();
+      expect(screen.queryByText('제한을 바꿨다.')).toBeNull();
+      expect(screen.queryByRole('alert', { hidden: true })).toBeNull();
+    } finally {
+      window.removeEventListener(TREE_CHANGED, changed);
+    }
+  });
+
   it('**볼 수 없는 하위 때문에 지우지 못하면 서버의 까닭을 그대로 보인다** — 화면을 떠나지 않는다', async () => {
     deleteRefused = '볼 수 없는 하위 페이지가 있다 — 공간의 주인에게 묻는다';
     renderPage();
