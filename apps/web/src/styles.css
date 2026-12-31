@@ -548,7 +548,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .badge.wait::before { content: '○'; }
 .badge.paused { background: var(--warn-bg); color: var(--warn); }
 /* 글자 `‖`는 글꼴마다 흐리게 나와 두 줄을 그린다 */
-.badge.paused::before { content: ''; width: 6px; height: 8px; border: solid currentColor; border-width: 0 2px; }
+.badge.paused::before { content: ''; width: 2px; height: 8px; border: solid currentColor; border-width: 0 2px; }
 
 .copy-toast {
   position: fixed; top: calc(var(--topbar-h) + 14px); right: 24px; z-index: 60; margin: 0; padding: 9px 14px;
