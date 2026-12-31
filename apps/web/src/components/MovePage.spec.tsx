@@ -23,18 +23,20 @@ const tree = [page('a', null, 0), page('b', null, 1), page('a1', 'a', 0), page('
 
 type Call = { method: string; url: string; body: unknown };
 let calls: Call[] = [];
+let pages: PageSummary[] = tree;
 let moveAnswer: { status: number; body: unknown } = { status: 200, body: {} };
 const json = (status: number, body: unknown) =>
   ({ ok: status < 400, status, headers: new Headers(), body: null, text: () => Promise.resolve(JSON.stringify(body)) }) as unknown as Response;
 
 beforeEach(() => {
   calls = [];
+  pages = tree;
   moveAnswer = { status: 200, body: {} };
   globalThis.fetch = vi.fn((input: unknown, init?: RequestInit) => {
     const method = init?.method ?? 'GET';
     const url = String(input);
     calls.push({ method, url, body: typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined });
-    if (method === 'GET' && url === '/api/pages?spaceId=s1') return Promise.resolve(json(200, tree));
+    if (method === 'GET' && url === '/api/pages?spaceId=s1') return Promise.resolve(json(200, pages));
     if (method === 'PATCH' && url.endsWith('/move')) return Promise.resolve(json(moveAnswer.status, moveAnswer.body));
     return Promise.reject(new Error(`시험에 없는 요청: ${method} ${url}`));
   }) as unknown as typeof fetch;
@@ -137,6 +139,18 @@ describe('MovePage — 새 부모와 자리', () => {
     expect(onMoved).not.toHaveBeenCalled();
   });
 
+  it('**볼 수 없는 하위 때문에 막히면 서버의 까닭을 그대로 보인다** — 화면에는 그 하위가 없어 말하지 않으면 고장으로 보인다 (P23 D.4-4)', async () => {
+    const message = `볼 수 없는 하위 페이지 때문에 페이지 트리 깊이는 ${PAGE_TREE_MAX_DEPTH}를 넘을 수 없다 — 공간의 주인에게 묻는다`;
+    moveAnswer = { status: 400, body: { message } };
+    const onMoved = vi.fn();
+    render(<MovePage page={tree[1]} onMoved={onMoved} onCancel={vi.fn()} />);
+    fireEvent.change(await screen.findByLabelText('어디 아래로'), { target: { value: 'a1' } });
+    fireEvent.click(screen.getByRole('button', { name: '옮기기' }));
+    const alert = await screen.findByRole('alert');
+    expect([alert.className, alert.textContent]).toEqual(['notice error', message]);
+    expect(onMoved).not.toHaveBeenCalled();
+  });
+
   it('닫기', async () => {
     const onCancel = vi.fn();
     render(<MovePage page={tree[0]} onMoved={vi.fn()} onCancel={onCancel} />);
@@ -148,5 +162,54 @@ describe('MovePage — 새 부모와 자리', () => {
     render(<MovePage page={tree[0]} onMoved={vi.fn()} onCancel={vi.fn()} />);
     const parent = await screen.findByLabelText('어디 아래로');
     await waitFor(() => expect(document.activeElement).toBe(parent));
+  });
+});
+
+describe('MovePage — 물려받는 보기 제한이 바뀌면 옮기기 전에 말한다 (P23 FR-2607)', () => {
+  const view = (p: PageSummary): PageSummary => ({ ...p, restriction: 'view' });
+  // 가(보기 제한) ▸ 가1 ▸ 가11 · 나(보기 제한) · 다 · 라(편집 제한)
+  const ga = view(page('가', null, 0));
+  const ga1 = page('가1', '가', 0);
+  const ga11 = page('가11', '가1', 0);
+  const na = view(page('나', null, 1));
+  const da = page('다', null, 2);
+  const ra: PageSummary = { ...page('라', null, 3), restriction: 'edit' };
+  const open = async (moving: PageSummary, to: string, all: PageSummary[] = [ga, ga1, ga11, na, da, ra]) => {
+    pages = all;
+    render(<MovePage page={moving} onMoved={vi.fn()} onCancel={vi.fn()} />);
+    const select = await screen.findByLabelText('어디 아래로');
+    // 고르기 전 — 지금 자리면 바뀌는 것이 없다
+    expect(screen.queryByRole('status')).toBeNull();
+    fireEvent.change(select, { target: { value: to } });
+    return screen.queryByRole('status');
+  };
+
+  it('**물려받던 것이 모두 사라지면** 공간의 모두가 볼 수 있게 된다 — 옮기기 단추 앞의 알림띠', async () => {
+    const notice = await open(ga11, '다');
+    expect(notice?.textContent).toBe('옮기면 공간의 모두가 볼 수 있게 된다 — 상위 페이지 ‘가’의 제한을 더 물려받지 않는다.');
+    expect(notice?.className).toBe('notice warning');
+    expect(notice!.compareDocumentPosition(screen.getByRole('button', { name: '옮기기' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // 되돌려 고르면 사라진다
+    fireEvent.change(screen.getByLabelText('어디 아래로'), { target: { value: '가1' } });
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('**늘기만 하면** 고른 사람만 볼 수 있게 된다 — 새 부모 자신의 제한도 센다', async () => {
+    expect((await open(da, '나'))?.textContent).toBe('옮기면 고른 사람만 볼 수 있게 된다 — 상위 페이지 ‘나’의 제한을 물려받는다.');
+  });
+
+  it('**다른 제한으로 갈아타면** 볼 수 있는 사람이 달라진다', async () => {
+    expect((await open(ga1, '나'))?.textContent).toBe('옮기면 볼 수 있는 사람이 달라진다 — 물려받는 상위 페이지의 제한이 바뀐다.');
+  });
+
+  it('**자기도 보기 제한이면 모두에게 열린다고 말하지 않는다** — 직접 건 것은 따라간다', async () => {
+    const own = view(ga1);
+    expect((await open(own, '다', [ga, own, da]))?.textContent).toBe('옮기면 볼 수 있는 사람이 달라진다 — 물려받는 상위 페이지의 제한이 바뀐다.');
+  });
+
+  it('물려받는 것이 그대로면 말하지 않는다 — 같은 상위 안에서 옮기기, 편집 제한(물려받지 않는다) 아래로 옮기기', async () => {
+    expect(await open(ga11, '가')).toBeNull();
+    cleanup();
+    expect(await open(da, '라')).toBeNull();
   });
 });

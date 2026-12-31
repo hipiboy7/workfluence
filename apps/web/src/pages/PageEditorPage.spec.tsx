@@ -35,7 +35,10 @@ vi.mock('../components/CollabEditor', async () => {
 
 const me: MeView = { id: 'u1', username: 'bob', displayName: '밥', role: 'member', mustChangePassword: false, grants: [], hasPassword: true };
 const doc = { type: 'doc', attrs: { schemaVersion: 1 }, content: [{ type: 'paragraph' }] };
-const pageSummary = { id: 'p1', spaceId: 's1', parentId: null, title: '옛 제목', position: 0, currentVersionNo: 3, updatedAt: '2026-09-29T00:00:00Z' };
+const pageSummary = { id: 'p1', spaceId: 's1', parentId: null, title: '옛 제목', position: 0, currentVersionNo: 3, restriction: 'none', updatedAt: '2026-09-29T00:00:00Z' };
+const EDITABLE = { canRead: true, canWrite: true, canComment: true, canRestrict: true };
+/** 이 사람이 이 페이지에서 할 수 있는 일과 직접 건 제한 — 시험이 바꾼다 (P23 E절) */
+let mine: { access: typeof EDITABLE; restriction: string } = { access: EDITABLE, restriction: 'none' };
 const space = { id: 's1', key: 'MEET', name: '회의 공간', kind: 'team', memberCount: 2, access: { canWrite: true } };
 let flushed: { title?: string; snapshot?: string }[] = [];
 let titles: { title: string; keepalive: boolean }[] = [];
@@ -55,6 +58,7 @@ beforeEach(() => {
   titles = [];
   patched = [];
   applied = true;
+  mine = { access: EDITABLE, restriction: 'none' };
   collabEnabled = true;
   flushAnswer = { saved: true, reason: '' };
   flushDelayMs = 0;
@@ -68,7 +72,7 @@ beforeEach(() => {
       patched.push(JSON.parse(String(init.body)) as { title: string; baseVersionNo: number });
       return Promise.resolve(json(409, { message: '다른 사람이 먼저 저장했다', baseVersionNo: 3, currentVersionNo: 4 }));
     }
-    if (url === '/api/pages/p1') return Promise.resolve(json(200, { ...pageSummary, content: doc }));
+    if (url === '/api/pages/p1') return Promise.resolve(json(200, { ...pageSummary, content: doc, inheritedFrom: [], ...mine }));
     if (url === '/api/spaces/s1') return Promise.resolve(json(200, space));
     if (url === '/api/pages?spaceId=s1') return Promise.resolve(json(200, [pageSummary]));
     if (url === '/api/pages/p1/collab/flush') {
@@ -311,7 +315,7 @@ describe('PageEditorPage — 편집 화면의 모양 (P17 J.6 · FR-1860)', () =
     await waitFor(() => expect(screen.queryByLabelText('제목')).toBeNull());
     expect(leaving()).toBe(false);
     await act(async () => {
-      answerP2(json(200, { ...pageSummary, id: 'p2', title: '둘째 문서', currentVersionNo: 1, content: doc }));
+      answerP2(json(200, { ...pageSummary, id: 'p2', title: '둘째 문서', currentVersionNo: 1, content: doc, inheritedFrom: [], ...mine }));
     });
     await waitFor(() => expect(titleBox().value).toBe('둘째 문서'));
     expect(screen.getByText('편집을 시작한 버전: v1')).toBeTruthy();
@@ -339,5 +343,30 @@ describe('PageEditorPage — 편집 화면의 모양 (P17 J.6 · FR-1860)', () =
     expect(alert.textContent).toContain('내가 편집을 시작한 버전 v3 · 현재 서버 버전 v4');
     expect(within(alert).getAllByRole('button').map((b) => b.textContent)).toEqual(['최신 내용 불러오기']);
     expect((screen.getByRole('button', { name: '저장' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('PageEditorPage — 고칠 수 없는데 주소로 열었다 (P23 E절)', () => {
+  const NO_WRITE = { canRead: true, canWrite: false, canComment: true, canRestrict: false };
+  const RESTRICTED = '이 페이지는 편집이 제한되어 있다 — 고칠 수 있는 사람으로 고르지 않았다.';
+  const READ_ONLY = '이 공간에 쓸 수 없어 이 페이지를 고칠 수 없다.';
+
+  it.each([
+    ['편집 제한에 걸렸다', { access: NO_WRITE, restriction: 'edit' }, RESTRICTED],
+    ['보기 제한에 "보기만"으로 들었다', { access: NO_WRITE, restriction: 'view' }, RESTRICTED],
+    ['공간을 읽기만 한다', { access: { ...NO_WRITE, canComment: false }, restriction: 'none' }, READ_ONLY],
+    ['공간을 읽기만 하고 제한도 있다', { access: { ...NO_WRITE, canComment: false }, restriction: 'edit' }, READ_ONLY],
+  ])('**%s — 편집기 대신 까닭과 보기로 가는 길.** 실시간 편집기도 그리지 않는다(연결을 열지 않는다)', async (_name, state, why) => {
+    mine = state;
+    renderPage();
+    expect((await screen.findByText(why)).className).toBe('notice warning');
+    // 실시간 편집을 켰다는 답이 온 뒤에도 그리지 않는다
+    await act(() => new Promise((r) => setTimeout(r, 30)));
+    expect(screen.queryByText('실시간 편집기')).toBeNull();
+    expect(screen.queryByLabelText('제목')).toBeNull();
+    expect(screen.queryByRole('button', { name: '저장하고 보기로' })).toBeNull();
+    fireEvent.click(screen.getByRole('link', { name: '보기로' }));
+    await screen.findByText('보기 화면');
+    expect([titles, flushed]).toEqual([[], []]);
   });
 });

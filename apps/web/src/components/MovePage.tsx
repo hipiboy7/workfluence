@@ -1,8 +1,27 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { PAGE_TREE_MAX_DEPTH, type PageSummary } from '@workfluence/shared';
 import { api } from '../api';
-import { childrenOf, flattenTree, indentedTitle, subtreeIds } from './pageTree';
+import { childrenOf, flattenTree, indentedTitle, subtreeIds, viewRestrictedAncestors } from './pageTree';
 import { FormActions, FormRow, FormRows, FormSection, Loading, Notice } from './ui';
+
+const quoted = (pages: readonly PageSummary[]) => pages.map((p) => `‘${p.title}’`).join(', ');
+
+/**
+ * 그 자리로 옮기면 물려받는 보기 제한이 어떻게 바뀌나 — 그대로면 `null` (P23 E절, FR-2607). 막지 않고 먼저 말한다(D.4-5). 자기에게 직접 건
+ * 보기 제한은 옮겨도 따라가므로, 그때는 물려받던 것이 사라져도 모두에게 열리지 않는다
+ */
+function restrictionChange(tree: readonly PageSummary[], page: PageSummary, parentId: string | null): string | null {
+  const before = viewRestrictedAncestors(tree, page.id);
+  const parent = tree.find((p) => p.id === parentId);
+  const after = parent ? [...(parent.restriction === 'view' ? [parent] : []), ...viewRestrictedAncestors(tree, parent.id)] : [];
+  const lost = before.filter((b) => !after.some((a) => a.id === b.id));
+  const gained = after.filter((a) => !before.some((b) => b.id === a.id));
+  if (!lost.length && !gained.length) return null;
+  const self = tree.find((p) => p.id === page.id) ?? page;
+  if (!after.length && self.restriction !== 'view') return `옮기면 공간의 모두가 볼 수 있게 된다 — 상위 페이지 ${quoted(lost)}의 제한을 더 물려받지 않는다.`;
+  if (!lost.length) return `옮기면 고른 사람만 볼 수 있게 된다 — 상위 페이지 ${quoted(gained)}의 제한을 물려받는다.`;
+  return '옮기면 볼 수 있는 사람이 달라진다 — 물려받는 상위 페이지의 제한이 바뀐다.';
+}
 
 /**
  * 옮기기 칸 (P14_설계서_Spaces D.2, FR-1501·1502·1504). 새 부모(맨 위, 또는 같은 스페이스의 다른 페이지)와 자리(맨 앞, 또는 어느 페이지 다음)를
@@ -50,6 +69,7 @@ export function MovePage({ page, onMoved, onCancel }: { page: PageSummary; onMov
     return at < 0 ? siblings.length : at;
   }, [tree, parent, page.parentId, page.id, siblings.length]);
   const chosen = index ?? defaultIndex;
+  const change = useMemo(() => (tree ? restrictionChange(tree, page, parent) : null), [tree, page, parent]);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -103,6 +123,7 @@ export function MovePage({ page, onMoved, onCancel }: { page: PageSummary; onMov
               </select>
             </FormRow>
           </FormRows>
+          {change && <Notice kind="warning" role="status">{change}</Notice>}
           <FormActions>
             <button type="submit" className="primary" disabled={busy}>
               옮기기

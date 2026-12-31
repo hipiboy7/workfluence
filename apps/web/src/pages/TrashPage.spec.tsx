@@ -25,11 +25,13 @@ const json = (status: number, body: unknown) =>
 
 let trashed: TrashPageView[] = [];
 let movedToRoot = false;
+let restrictionCarried = false;
 
 beforeEach(() => {
   urls = [];
   trashed = [];
   movedToRoot = false;
+  restrictionCarried = false;
   me = { id: 'm1', username: 'kim', displayName: '김', role: 'member', mustChangePassword: false, grants: [], hasPassword: true };
   globalThis.fetch = vi.fn((input: unknown, init?: RequestInit) => {
     const url = String(input);
@@ -37,7 +39,7 @@ beforeEach(() => {
     if (url === '/api/auth/me') return Promise.resolve(json(200, me));
     if (init?.method === 'POST' && /^\/api\/trash\/pages\/[^/]+\/restore$/.test(url)) {
       trashed = [];
-      return Promise.resolve(json(200, { movedToRoot }));
+      return Promise.resolve(json(200, { movedToRoot, restrictionCarried }));
     }
     if (init?.method === 'POST' && url === '/api/trash/spaces/s1/restore') return Promise.resolve(json(200, {}));
     if (url.startsWith('/api/trash/pages')) return Promise.resolve(json(200, trashed));
@@ -109,7 +111,18 @@ describe('TrashPage — 되살리기 (P4 FR-512 · P17 J.6)', () => {
     movedToRoot = true;
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: '되살리기' }));
-    expect((await screen.findByRole('status')).textContent).toContain('맨 위로 옮겼다');
+    const said = (await screen.findByRole('status')).textContent;
+    expect(said).toContain('맨 위로 옮겼다');
+    expect(said).not.toContain('옮겨 적었다');
+  });
+
+  it('**물려받던 제한을 옮겨 적었으면 그것도 말한다** — 하던 말 뒤에 (P23 FR-2610)', async () => {
+    trashed = [{ id: 'p1', title: '회의록', spaceId: 's9', spaceName: '운영팀', deletedAt: '2026-09-28T00:00:00.000Z', deletedByName: '김' }];
+    movedToRoot = true;
+    restrictionCarried = true;
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '되살리기' }));
+    expect((await screen.findByRole('status')).textContent).toMatch(/맨 위로 옮겼다\. 상위 페이지의 제한을 이 페이지에 옮겨 적었다\.$/);
   });
 
   it('지운 스페이스를 되살려도 완료 알림띠가 알린다', async () => {

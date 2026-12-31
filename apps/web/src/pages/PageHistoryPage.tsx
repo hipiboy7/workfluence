@@ -48,9 +48,9 @@ function PageHistoryScreen() {
   }, [id]);
   useEffect(load, [load]);
 
-  // 복원은 스페이스에 쓸 수 있을 때만 — 스페이스를 읽지 못하면 두지 않는다
+  // 복원은 이 페이지를 고칠 수 있을 때만 — 편집 제한이 있으면 스페이스에 쓸 수 있어도 못 한다 (P23 E절)
+  const canWrite = page?.access.canWrite ?? false;
   const here = page && space && space.id === page.spaceId ? space : null;
-  const canWrite = here?.access.canWrite ?? false;
   const crumbs: Crumb[] | undefined = page && here ? [{ label: here.name, to: `/spaces/${page.spaceId}` }, { label: page.title }] : undefined;
   const docClass = wide ? 'doc wide' : 'doc';
 
