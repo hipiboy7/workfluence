@@ -22,6 +22,7 @@ export function LlmSideNav({
   onNew,
   onPin,
   onRemove,
+  readOnly = false,
 }: {
   /** 받기 전이면 null */
   list: LlmConversationList | null;
@@ -33,6 +34,8 @@ export function LlmSideNav({
   onNew?: () => void;
   onPin?: (c: LlmConversationSummary) => void;
   onRemove?: (c: LlmConversationSummary) => void;
+  /** 도킹이 켜졌다 (P25 FR-2809) — 새 대화와 새 고정이 없고, 대화는 읽기만 하는 자리(`/llm/basic`)에서 열린다 */
+  readOnly?: boolean;
 }) {
   const items = list?.items ?? [];
   const pinned = items.filter((i) => i.pinned);
@@ -57,11 +60,11 @@ export function LlmSideNav({
         {busy ? (
           <a>{title}</a>
         ) : (
-          <Link to={`/llm/${c.id}`} aria-current={current ? 'page' : undefined}>
+          <Link to={`${readOnly ? '/llm/basic' : '/llm'}/${c.id}`} aria-current={current ? 'page' : undefined}>
             {title}
           </Link>
         )}
-        {onPin && (
+        {onPin && (!readOnly || c.pinned) && (
           <button
             type="button"
             className="subtle sm"
@@ -92,17 +95,19 @@ export function LlmSideNav({
   return (
     <>
       <nav className="side-group" aria-label="LLM 메뉴">
-        <div className="side-group">
-          {onNew ? (
-            <button type="button" className="w-full" onClick={onNew} disabled={busy}>
-              <PlusIcon /> 새 대화
-            </button>
-          ) : (
-            <Link className="btn w-full" to="/llm">
-              <PlusIcon /> 새 대화
-            </Link>
-          )}
-        </div>
+        {!readOnly && (
+          <div className="side-group">
+            {onNew ? (
+              <button type="button" className="w-full" onClick={onNew} disabled={busy}>
+                <PlusIcon /> 새 대화
+              </button>
+            ) : (
+              <Link className="btn w-full" to="/llm">
+                <PlusIcon /> 새 대화
+              </Link>
+            )}
+          </div>
+        )}
         <ul>
           <li>
             <Link className="side-item" to="/llm/prompts" aria-current={here === 'prompts' ? 'page' : undefined}>

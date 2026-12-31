@@ -15,6 +15,8 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/api': { target: 'http://127.0.0.1:3000', changeOrigin: false, ws: true },
+      // 도킹의 중계 (P25) — 칸이 화면과 같은 출처에서 떠야 글과 세션이 통한다
+      '/dock': { target: 'http://127.0.0.1:3000', changeOrigin: false },
     },
   },
   build: {

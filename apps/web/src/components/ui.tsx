@@ -21,13 +21,13 @@ export function sectionOf(pathname: string): string {
   return '스페이스';
 }
 
-/** 탭 제목 — "{제목} - {구역} - workfluence". 예전에는 모든 탭이 "workfluence"라 탭·방문 기록이 구분되지 않았다 (FR-1854) */
-export function useDocumentTitle(title: string | null | undefined) {
+/** 탭 제목 — "{제목} - {구역} - workfluence". 예전에는 모든 탭이 "workfluence"라 탭·방문 기록이 구분되지 않았다 (FR-1854). 구역의 이름이 경로로 정해지지 않으면(도킹한 모듈의 이름) `sectionName`으로 준다 */
+export function useDocumentTitle(title: string | null | undefined, sectionName?: string) {
   const { pathname } = useLocation();
   useEffect(() => {
-    const section = sectionOf(pathname);
+    const section = sectionName ?? sectionOf(pathname);
     document.title = title ? (!section || title === section ? `${title} - workfluence` : `${title} - ${section} - workfluence`) : 'workfluence';
-  }, [title, pathname]);
+  }, [title, pathname, sectionName]);
 }
 
 /** 화면의 폭 (J.3.4) — wide 1440(목록·표) · form 800(폼만) · read 760(문서) · full 상한 없음(감사로그) */

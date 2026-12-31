@@ -4,6 +4,7 @@ import { api } from '../api';
 import { useConfirm } from '../components/ConfirmDialog';
 import { LlmSideNav } from '../components/LlmSideNav';
 import { EmptyState, FormActions, FormRow, FormRows, FormSection, Loading, Notice, Page, PageHeader } from '../components/ui';
+import { useDock } from '../dock';
 import { SideSlot } from '../layout/AppLayout';
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -38,6 +39,7 @@ export function LlmPromptsPage() {
   const [conversations, setConversations] = useState<LlmConversationList | null>(null);
   const [conversationsFailed, setConversationsFailed] = useState(false);
   const [confirm, dialog] = useConfirm();
+  const { status: dock } = useDock();
 
   const load = useCallback(
     () =>
@@ -98,7 +100,7 @@ export function LlmPromptsPage() {
     <Page width="form">
       {dialog}
       <SideSlot>
-        <LlmSideNav list={conversations} failed={conversationsFailed} here="prompts" />
+        <LlmSideNav list={conversations} failed={conversationsFailed} here="prompts" readOnly={!!dock?.enabled} />
       </SideSlot>
       <PageHeader
         title="내 지시문"
