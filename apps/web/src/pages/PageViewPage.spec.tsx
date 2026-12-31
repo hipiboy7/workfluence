@@ -355,6 +355,89 @@ describe('PageViewPage — 머리 줄 · 글 칸 · 자동 목차 (P17 J.3.5·J.
     expect(btnSecond.className).not.toContain('active');
   });
 
+  it('**끝 가까운 항목을 누르면 직접 스크롤할 때까지 누른 강조가 유지되고, 맨 끝에 닿으면 마지막 항목이 강조된다**', async () => {
+    page = {
+      ...basePage,
+      content: {
+        type: 'doc',
+        content: [
+          { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: '첫 절' }] },
+          { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: '둘째 절' }] },
+          { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: '셋째 절' }] },
+        ],
+      },
+    };
+    const origScrollY = Object.getOwnPropertyDescriptor(window, 'scrollY');
+    const origInnerH = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+    const origScrollH = Object.getOwnPropertyDescriptor(document.documentElement, 'scrollHeight');
+    let scrollY = 0;
+    const innerH = 900;
+    const scrollH = 1600;
+    Object.defineProperty(window, 'scrollY', { configurable: true, get: () => scrollY });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, get: () => innerH });
+    Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, get: () => scrollH });
+
+    try {
+      renderPage();
+      const toc = await screen.findByRole('navigation', { name: '이 문서의 목차' });
+      const h1 = screen.getByRole('heading', { level: 2, name: '첫 절' });
+      const h2 = screen.getByRole('heading', { level: 2, name: '둘째 절' });
+      const h3 = screen.getByRole('heading', { level: 2, name: '셋째 절' });
+      // 끝 가까운 셋째 절은 기준선(96px)까지 올라오지 못하고 320px에 멈춘다
+      const tops = [-600, -100, 320];
+      vi.spyOn(h1, 'getBoundingClientRect').mockImplementation(() => ({ top: tops[0], bottom: tops[0] + 28, left: 0, right: 0, width: 0, height: 28, x: 0, y: tops[0], toJSON: () => ({}) }));
+      vi.spyOn(h2, 'getBoundingClientRect').mockImplementation(() => ({ top: tops[1], bottom: tops[1] + 28, left: 0, right: 0, width: 0, height: 28, x: 0, y: tops[1], toJSON: () => ({}) }));
+      vi.spyOn(h3, 'getBoundingClientRect').mockImplementation(() => ({ top: tops[2], bottom: tops[2] + 28, left: 0, right: 0, width: 0, height: 28, x: 0, y: tops[2], toJSON: () => ({}) }));
+      h3.scrollIntoView = vi.fn();
+
+      const btn2 = within(toc).getByRole('button', { name: '둘째 절' });
+      const btn3 = within(toc).getByRole('button', { name: '셋째 절' });
+
+      // 셋째 절 클릭 → 부드러운 스크롤 이벤트가 여러 번 와도 셋째 절 강조를 유지한다
+      fireEvent.click(btn3);
+      expect(btn3.className).toContain('active');
+      scrollY = 400;
+      fireEvent.scroll(window);
+      expect(btn3.className).toContain('active');
+      expect(btn2.className).not.toContain('active');
+
+      // 사용자가 직접 휠로 스크롤하면 잠금이 풀려 현재 위치(둘째 절)를 따라간다
+      fireEvent.wheel(window);
+      fireEvent.scroll(window);
+      await waitFor(() => expect(btn2.className).toContain('active'));
+      expect(btn3.className).not.toContain('active');
+
+      // 문서 맨 끝에 닿으면 셋째 절(마지막 항목)을 강조한다
+      scrollY = scrollH - innerH;
+      fireEvent.scroll(window);
+      await waitFor(() => expect(btn3.className).toContain('active'));
+      expect(btn2.className).not.toContain('active');
+    } finally {
+      if (origScrollY) Object.defineProperty(window, 'scrollY', origScrollY);
+      if (origInnerH) Object.defineProperty(window, 'innerHeight', origInnerH);
+      if (origScrollH) Object.defineProperty(document.documentElement, 'scrollHeight', origScrollH);
+    }
+  });
+
+  it('**더 보기 메뉴에서 텍스트 복사를 고르면 열기 단추로 초점이 돌아오고, 옮기기는 옮기기 칸으로 간다**', async () => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn(() => Promise.resolve()) }, configurable: true });
+    renderPage();
+    const trigger = await screen.findByRole('button', { name: '문서 더 보기' });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    const copyItem = within(screen.getByRole('menu', { name: '문서 추가 조치' })).getByRole('menuitem', { name: '텍스트 복사' });
+    copyItem.focus();
+    fireEvent.click(copyItem);
+    await screen.findByRole('status');
+    expect(document.activeElement).toBe(trigger);
+
+    // 옮기기는 열기 단추가 아닌 옮기기 칸 안으로 초점이 간다
+    fireEvent.click(trigger);
+    fireEvent.click(within(screen.getByRole('menu', { name: '문서 추가 조치' })).getByRole('menuitem', { name: '옮기기' }));
+    const moveRegion = await screen.findByRole('region', { name: '페이지 옮기기' });
+    await waitFor(() => expect(moveRegion.contains(document.activeElement)).toBe(true));
+  });
+
   it('**더 보기 메뉴는 키보드(Enter·화살표·Tab·Esc)로 조작하고, 옮기기를 고르면 초점이 옮기기 칸으로 간다**', async () => {
     renderPage();
     const trigger = await screen.findByRole('button', { name: '문서 더 보기' });

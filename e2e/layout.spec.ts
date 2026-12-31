@@ -207,4 +207,36 @@ test('PC 폭에서 모든 주요 화면이 넓고 가로로 넘치지 않으며,
   const arrowBox = (await card.locator('.space-card-arrow').boundingBox())!;
   await page.mouse.click(arrowBox.x + arrowBox.width / 2, arrowBox.y + arrowBox.height / 2);
   await expect(page).toHaveURL(new RegExp(`/spaces/${spaceId}$`));
+
+  // 06 #1: 제목 60개 문서에서 목차 아래 끝이 화면 안이고, 문서 가운데로 스크롤하면 강조 항목이 목차 칸 안에 보인다
+  const sixtyContent = Array.from({ length: 60 }, (_, i) => [heading(2, `절 ${i + 1}`), body(`긴 문서 본문 문단 ${i + 1}. `.repeat(6))]).flat();
+  const created60 = await page.request.post('/api/pages', {
+    headers: { [CSRF_HEADER]: CSRF_HEADER_VALUE },
+    data: { spaceId, title: '제목 60개 목차 문서', content: { type: 'doc', attrs: { schemaVersion: DOCUMENT_SCHEMA_VERSION }, content: sixtyContent } },
+  });
+  expect(created60.ok()).toBe(true);
+  const { id: page60Id } = (await created60.json()) as { id: string };
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/pages/${page60Id}`);
+  await settle(page, '.doc-main .editor');
+  const toc60 = page.getByRole('navigation', { name: '이 문서의 목차' });
+  await expect(toc60).toBeVisible();
+  const toc60Box = (await toc60.boundingBox())!;
+  expect(toc60Box.y + toc60Box.height, '제목 60개 목차 아래 끝이 화면 안').toBeLessThanOrEqual(900);
+  // 문서 가운데로 스크롤(휠로 직접 스크롤한 것처럼 이동)
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight * 0.55));
+  await expect
+    .poll(async () => {
+      return toc60.evaluate((nav) => {
+        const active = nav.querySelector('.toc-link.active');
+        if (!active) return false;
+        const nr = nav.getBoundingClientRect();
+        const ar = active.getBoundingClientRect();
+        return ar.top >= nr.top && ar.bottom <= nr.bottom;
+      });
+    })
+    .toBe(true);
+  // 목차 가로 잘림/스크롤 없음
+  const tocOverflowX = await toc60.evaluate((nav) => ({ sw: nav.scrollWidth, cw: nav.clientWidth }));
+  expect(tocOverflowX.sw, '목차 가로 넘침 없음').toBeLessThanOrEqual(tocOverflowX.cw);
 });
