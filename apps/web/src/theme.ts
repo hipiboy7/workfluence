@@ -2,7 +2,7 @@
  * 밝게·어둡게 (P24_설계서_Theme FR-2703). 고른 값은 `''`(시스템 따라)·`light`·`dark` 셋이고, 화면에는 늘 `<html data-theme="light|dark">`
  * **둘 중 하나**가 붙는다. 고른 값은 이 브라우저에만 둔다(`wf:theme`) — 서버에 저장하지 않는다.
  *
- * React 밖에 둔다 — 첫 그림 전에 붙여야 하고(`themeStart.ts`), 화면 부품은 `subscribeTheme`로 따라온다.
+ * React 밖에 둔다 — 화면 부품을 그리기 전에 붙여야 하고(`themeStart.ts`), 화면 부품은 `subscribeTheme`로 따라온다.
  */
 export type Theme = 'light' | 'dark';
 /** `''`은 시스템 따라 */
@@ -67,7 +67,7 @@ export function subscribeTheme(f: () => void): () => void {
   return () => listeners.delete(f);
 }
 
-/** 첫 그림 전에 붙이고, 시스템 설정과 다른 탭을 따라간다. 돌려주는 함수로 그만 따라간다 */
+/** 화면 부품을 그리기 전에 붙이고, 시스템 설정과 다른 탭을 따라간다. 돌려주는 함수로 그만 따라간다 */
 export function startTheme(): () => void {
   const sync = () => {
     applyTheme();

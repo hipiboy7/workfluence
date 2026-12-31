@@ -27,6 +27,11 @@ const HINTS = [
   { title: '문장 다듬기', desc: '뜻은 두고 읽기 쉽게 고친다', text: '아래 글을 뜻은 그대로 두고 읽기 쉽게 다듬어 줘.\n\n' },
   { title: '코드 설명', desc: '무엇을 하는 코드인지 차례로 푼다', text: '아래 코드가 무엇을 하는지 차례로 설명해 줘.\n\n' },
 ] as const;
+/** 추천의 첫머리를 **쓰던 질문 앞에** 붙인다 — 쓰던 글은 지우지 않는다. 이미 추천의 첫머리로 시작하면 그것만 바꾼다 */
+const withHint = (text: string, cur: string) => {
+  const had = HINTS.find((h) => cur.startsWith(h.text));
+  return text + (had ? cur.slice(had.text.length) : cur);
+};
 
 type EndEvent = Extract<LlmStreamEvent, { type: 'end' }>;
 
@@ -383,7 +388,7 @@ export function LlmPage() {
                     <button
                       type="button"
                       onClick={() => {
-                        setQuestion(h.text);
+                        setQuestion((cur) => withHint(h.text, cur));
                         questionRef.current?.focus();
                       }}
                     >

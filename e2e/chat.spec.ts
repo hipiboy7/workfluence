@@ -73,6 +73,25 @@ test('두 사람이 채팅 화면에서 주고받는다 — 새로 고치지 않
   await b.getByLabel('메시지').press('Enter');
   await expect(pane(a).getByText(reply)).toBeVisible({ timeout: 15_000 });
   expect(a.url()).toContain(roomId);
+
+  // 메시지가 화면보다 길어져도 마지막 것이 아래에 붙박인 입력 상자에 가리지 않는다 — 입력 상자가 여러 줄로 커져도 (P24 병합 전 검토)
+  for (let i = 0; i < 4; i += 1) {
+    await a.getByLabel('메시지').fill(Array.from({ length: 8 }, (_, n) => `긴 메시지 ${i}-${n}`).join('\n'));
+    await a.getByLabel('메시지').press('Enter');
+    await expect(pane(a).getByText(`긴 메시지 ${i}-7`)).toBeAttached();
+  }
+  const covered = () =>
+    a.evaluate(() => document.querySelector('.chat-messages > li:last-child .chat-meta > span')!.getBoundingClientRect().bottom - document.querySelector('.compose-box')!.getBoundingClientRect().top);
+  expect(await a.evaluate(() => document.documentElement.scrollHeight > innerHeight + 100)).toBe(true);
+  await expect.poll(covered).toBeLessThanOrEqual(0);
+  await a.getByLabel('메시지').fill('한 줄\n두 줄\n세 줄\n네 줄\n다섯 줄\n여섯 줄');
+  await expect.poll(covered).toBeLessThanOrEqual(0);
+  // 위쪽을 읽고 있으면 입력 상자가 커져도 끌어내리지 않는다
+  await a.getByLabel('메시지').fill('');
+  await a.evaluate(() => (document.documentElement.scrollTop = 0));
+  await a.getByLabel('메시지').fill('한 줄\n두 줄\n세 줄\n네 줄\n다섯 줄\n여섯 줄');
+  await a.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  expect(await a.evaluate(() => document.documentElement.scrollTop)).toBe(0);
 });
 
 test('사람 없이 도는 클라이언트가 토큰으로 WebSocket에 붙어 받고 답한다', async ({ browser, baseURL }) => {

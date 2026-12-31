@@ -13,6 +13,9 @@ import { addressOf, addressTo, applyMessageToRooms, lastSeqOf, memberTones, ment
 import { EmptyState, Notice, Page, PageHeader, useDocumentTitle } from '../components/ui';
 import { SideSlot } from '../layout/AppLayout';
 
+const toPageEnd = () => {
+  document.documentElement.scrollTop = document.documentElement.scrollHeight;
+};
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /** 연결 주소 — 같은 출처. 세션 쿠키가 따라간다 */
@@ -66,7 +69,7 @@ export function ChatPage() {
   messagesRef.current = messages;
   /** 처음 메시지를 받아 온 방 — 받기 전에 온 실시간 메시지로 목록이 생겨도 "받았다"로 치지 않는다(코드 리뷰 2) */
   const loadedRef = useRef(new Set<string>());
-  const listEnd = useRef<HTMLLIElement | null>(null);
+  const composeRef = useRef<HTMLFormElement | null>(null);
 
   const room = useMemo(() => rooms?.find((r) => r.id === viewing) ?? null, [rooms, viewing]);
   useDocumentTitle(room ? roomTitle(room, meId) : '채팅');
@@ -167,10 +170,26 @@ export function ChatPage() {
     void api(`/api/chat/rooms/${viewing}/read`, { method: 'PUT', json: { seq: lastSeq } }).catch(() => undefined);
   }, [viewing, lastSeq]);
 
-  // 새 메시지가 오면 맨 아래로
+  // 새 메시지가 오면 맨 아래로 — **문서의 끝**까지 내린다. 마지막 메시지에 맞추면 아래에 붙박인 입력 상자가 그 메시지를 가린다 (P24 병합 전 검토)
   useEffect(() => {
-    listEnd.current?.scrollIntoView?.({ block: 'end' });
+    toPageEnd();
   }, [viewing, lastSeq]);
+
+  // 맨 아래를 보고 있을 때 입력 상자가 커지면(여러 줄) 커진 만큼 따라 내린다 — 위쪽을 읽고 있으면 움직이지 않는다
+  const composing = !!viewing && !(rooms && !room);
+  useEffect(() => {
+    const form = composeRef.current;
+    if (!composing || !form || typeof ResizeObserver === 'undefined') return;
+    let height = form.offsetHeight;
+    const watch = new ResizeObserver(() => {
+      const grew = form.offsetHeight - height;
+      height = form.offsetHeight;
+      const page = document.documentElement;
+      if (grew > 0 && page.scrollHeight - page.clientHeight - page.scrollTop <= grew + 2) toPageEnd();
+    });
+    watch.observe(form);
+    return () => watch.disconnect();
+  }, [composing]);
 
   const tones = useMemo(() => (room ? memberTones(room) : new Map<string, number>()), [room]);
   const toneClass = (userId: string): string => (tones.has(userId) ? ` tone-${tones.get(userId)}` : '');
@@ -342,9 +361,9 @@ export function ChatPage() {
                 </p>
               </li>
             ))}
-            <li ref={listEnd} aria-hidden="true" />
           </ul>
           <form
+            ref={composeRef}
             className="chat-compose"
             onSubmit={(e) => {
               e.preventDefault();

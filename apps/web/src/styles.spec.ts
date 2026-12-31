@@ -18,7 +18,9 @@ const rest = bare(css.slice(css.indexOf(END)));
 function block(selector: string): Record<string, string> {
   const at = tokens.indexOf(`${selector} {`);
   if (at < 0) throw new Error(`토큰 묶음이 없다: ${selector}`);
-  const body = tokens.slice(tokens.indexOf('{', at) + 1, tokens.indexOf('}', at));
+  return declarations(tokens.slice(tokens.indexOf('{', at) + 1, tokens.indexOf('}', at)));
+}
+function declarations(body: string): Record<string, string> {
   return Object.fromEntries(
     body
       .split(';')
@@ -60,6 +62,7 @@ const TEXT_PAIRS: [string, string[]][] = [
   ['--text', ['--bg', '--surface', '--side', '--raised', '--side+press', '--surface+press', '--user-bg', '--add-bg', '--del-bg', '--accent-weak', '--ok-bg', '--warn-bg', '--bad-bg', '--code-bg']],
   ['--muted', ['--bg', '--surface', '--side', '--raised', '--surface+hover', '--surface+badge']],
   ['--faint-text', ['--bg', '--surface', '--side']],
+  // `--surface` · `--surface+hover`는 왼쪽 칸 대화 줄의 단추(고정·지우기) 바탕이기도 하다 — `--bad`도 같다
   ['--accent', ['--bg', '--surface', '--accent-weak', '--raised', '--user-bg', '--surface+hover', '--warn-bg', '--bad-bg', '--ok-bg']],
   ['--accent-text', ['--accent', '--bad']],
   ['--ok-on-bg', ['--ok-bg', '--surface']],
@@ -112,7 +115,46 @@ describe('두 테마에서 같은 색', () => {
   });
 });
 
+/**
+ * 밖에서 받은 토큰의 **이름과 값 그대로**(FR-2700). 같은 값을 쓰는 다른 저장소가 있어 여기서 고치지 않는다 — 이 시험이 실패하면 `styles.css`를 되돌린다.
+ * 값을 정말 바꾸려면 받은 쪽의 판(版)이 먼저 바뀌어야 한다. 대비가 모자라면 보정 토큰(`--faint-text` 등)을 고친다
+ */
+const GIVEN = {
+  ':root': `
+    --bg: #faf9f6; --side: #f2f0eb; --surface: #ffffff; --raised: #f6f4f0; --border: #e3dfd6; --border-strong: #cfcabf;
+    --text: #1f1d1a; --muted: #6f6b63; --faint: #9a958b;
+    --accent: #2458d3; --accent-weak: #e7eefc; --accent-text: #ffffff;
+    --ok: #1a7f4b; --warn: #a15c00; --bad: #c0392b; --warn-bg: #fff4dc; --bad-bg: #fdecea; --ok-bg: #e7f5ec;
+    --add-bg: #e3f4e8; --add-mark: #1a7f4b; --del-bg: #fde8e6; --del-mark: #c0392b;
+    --code-bg: #f4f2ed; --user-bg: #ece9e2;
+    --tk-com: #8a8478; --tk-str: #0b7a52; --tk-num: #a8480b; --tk-kw: #6f3fc4;
+    --shadow: 0 1px 2px rgba(30, 25, 15, .06), 0 8px 24px rgba(30, 25, 15, .08);
+    --sans: "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", "Noto Sans CJK KR", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: "D2Coding", "Cascadia Mono", Consolas, "SF Mono", Menlo, "Noto Sans Mono CJK KR", monospace;
+    color-scheme: light;`,
+  ':root[data-theme="dark"]': `
+    --bg: #1b1a18; --side: #151413; --surface: #242321; --raised: #2b2a27; --border: #37352f; --border-strong: #4a4740;
+    --text: #ecebe6; --muted: #a8a49b; --faint: #7d796f;
+    --accent: #7fb0ff; --accent-weak: #22304a; --accent-text: #0e1626;
+    --ok: #5fd28f; --warn: #f0b34a; --bad: #ff8577; --warn-bg: #3a2e14; --bad-bg: #40211d; --ok-bg: #173323;
+    --add-bg: #17351f; --add-mark: #5fd28f; --del-bg: #45201c; --del-mark: #ff8577;
+    --code-bg: #1f1e1c; --user-bg: #32302c;
+    --tk-com: #8a857a; --tk-str: #7fd6a8; --tk-num: #f0a868; --tk-kw: #c4a2ff;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 30px rgba(0, 0, 0, .45);
+    color-scheme: dark;`,
+};
+/** Phase 24 전의 이름 — 새 이름을 가리키는 별칭으로도 남기지 않는다 */
+const RETIRED = ['accent-press', 'accent-soft', 'accent-strong', 'brand-navy', 'canvas', 'disabled-fg', 'fail-bg', 'fail-fg', 'font', 'info-bg', 'info-fg', 'line', 'ok-fg', 'shadow-card', 'shadow-float', 'shadow-sheet', 'sunken', 'text-subtle', 'warn-fg'];
+
 describe('토큰의 짜임 (FR-2700·2701·2707)', () => {
+  it.each(Object.entries(GIVEN))('**받은 토큰은 이름도 값도 그대로다** — %s', (selector, given) => {
+    expect(block(selector)).toMatchObject(declarations(given));
+  });
+
+  it('옛 이름은 정의에도 쓰는 곳에도 없다', () => {
+    expect(RETIRED.filter((n) => new RegExp(`--${n}(?![\\w-])`).test(bare(css)))).toEqual([]);
+  });
+
   it('**테마를 붙이기 전의 어둡게 묶음은 붙인 뒤의 것과 같다**', () => {
     expect(block(':root:not([data-theme])')).toEqual(block(':root[data-theme="dark"]'));
   });
