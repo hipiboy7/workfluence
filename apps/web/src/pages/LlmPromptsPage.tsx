@@ -39,7 +39,8 @@ export function LlmPromptsPage() {
   const [conversations, setConversations] = useState<LlmConversationList | null>(null);
   const [conversationsFailed, setConversationsFailed] = useState(false);
   const [confirm, dialog] = useConfirm();
-  const { status: dock } = useDock();
+  // 도킹이 켜졌으면 읽기와 지우기만 — 고를 곳이 없고 서버도 새로 쓰기·고치기에 409다 (P25 FR-2809)
+  const readOnly = !!useDock().status?.enabled;
 
   const load = useCallback(
     () =>
@@ -100,36 +101,38 @@ export function LlmPromptsPage() {
     <Page width="form">
       {dialog}
       <SideSlot>
-        <LlmSideNav list={conversations} failed={conversationsFailed} here="prompts" readOnly={!!dock?.enabled} />
+        <LlmSideNav list={conversations} failed={conversationsFailed} here="prompts" readOnly={readOnly} />
       </SideSlot>
       <PageHeader
         title="내 지시문"
         description={
           <>
-            LLM에 늘 먼저 주는 말이다(시스템 프롬프트). 새 대화를 시작할 때 고른다.{rows && ` ${rows.length}/${LLM_LIMITS.promptsPerUser}개.`}
+            LLM에 늘 먼저 주는 말이다(시스템 프롬프트). {readOnly ? '지금은 도우미가 답해 고를 곳이 없다 — 읽기와 지우기만 된다.' : '새 대화를 시작할 때 고른다.'}{rows && ` ${rows.length}/${LLM_LIMITS.promptsPerUser}개.`}
           </>
         }
       />
       {error && <Notice kind="error">{error}</Notice>}
       {notice && <Notice kind="success">{notice}</Notice>}
 
-      <form onSubmit={(e) => void create(e)}>
-        <FormSection title="새 지시문" as="div">
-          <FormRows>
-            <FormRow id="prompt-name" label="이름" required>
-              <input id="prompt-name" className="w-m" value={name} maxLength={LLM_LIMITS.nameMaxChars} onChange={(e) => setName(e.target.value)} />
-            </FormRow>
-            <FormRow id="prompt-content" label="지시" required top help={CONTENT_HELP}>
-              <textarea id="prompt-content" className="w-full" rows={5} value={content} maxLength={LLM_LIMITS.promptMaxChars} onChange={(e) => setContent(e.target.value)} />
-            </FormRow>
-          </FormRows>
-          <FormActions>
-            <button type="submit" className="primary">
-              저장
-            </button>
-          </FormActions>
-        </FormSection>
-      </form>
+      {!readOnly && (
+        <form onSubmit={(e) => void create(e)}>
+          <FormSection title="새 지시문" as="div">
+            <FormRows>
+              <FormRow id="prompt-name" label="이름" required>
+                <input id="prompt-name" className="w-m" value={name} maxLength={LLM_LIMITS.nameMaxChars} onChange={(e) => setName(e.target.value)} />
+              </FormRow>
+              <FormRow id="prompt-content" label="지시" required top help={CONTENT_HELP}>
+                <textarea id="prompt-content" className="w-full" rows={5} value={content} maxLength={LLM_LIMITS.promptMaxChars} onChange={(e) => setContent(e.target.value)} />
+              </FormRow>
+            </FormRows>
+            <FormActions>
+              <button type="submit" className="primary">
+                저장
+              </button>
+            </FormActions>
+          </FormSection>
+        </form>
+      )}
 
       {rows?.map((p) =>
         editing?.id === p.id ? (
@@ -172,9 +175,11 @@ export function LlmPromptsPage() {
               <h2>{p.name}</h2>
               {/* 카드마다 같은 단추가 있다 — 이름에 지시문 이름을 넣어 한 화면에 같은 이름이 둘 생기지 않게 한다 (J.8-1) */}
               <div className="actions">
-                <button type="button" aria-label={`${p.name} 고치기`} onClick={() => setEditing({ id: p.id, name: p.name, content: p.content })}>
-                  고치기
-                </button>
+                {!readOnly && (
+                  <button type="button" aria-label={`${p.name} 고치기`} onClick={() => setEditing({ id: p.id, name: p.name, content: p.content })}>
+                    고치기
+                  </button>
+                )}
                 <button type="button" className="danger" aria-label={`${p.name} 지우기`} onClick={() => void remove(p)}>
                   지우기
                 </button>
@@ -184,7 +189,7 @@ export function LlmPromptsPage() {
           </section>
         ),
       )}
-      {rows === null ? !error && <Loading /> : rows.length === 0 && <EmptyState title="아직 지시문이 없다." description="위의 새 지시문에 이름과 지시를 적고 저장한다." />}
+      {rows === null ? !error && <Loading /> : rows.length === 0 && <EmptyState title="아직 지시문이 없다." description={readOnly ? undefined : '위의 새 지시문에 이름과 지시를 적고 저장한다.'} />}
     </Page>
   );
 }

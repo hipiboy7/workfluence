@@ -139,7 +139,7 @@ function OldConversations({ id, moduleName }: { id: string | undefined; moduleNa
       </SideSlot>
       <PageHeader title="예전 LLM 질문" description="도우미를 붙이기 전에 LLM에 묻고 받은 대화다. 읽기와 지우기, 고정 풀기만 된다." />
       <Notice kind="info" role={null}>
-        여기서는 더 묻지 못한다 — 지금은 도우미가 답한다. <Link to="/llm">{moduleName}(으)로 가기</Link>
+        여기서는 더 묻지 못한다 — 지금은 도우미가 답한다. <Link to="/llm">{moduleName} 열기</Link>
       </Notice>
       {error && <Notice kind="error">{error}</Notice>}
       <section aria-label="대화">

@@ -116,7 +116,8 @@ beforeEach(() => {
       return status === 'fail' ? json(500, { message: '고장' }) : json(200, status);
     }
     if (url === '/api/llm/conversations') return json(200, { items, limits: { retentionDays: 7, conversationMax: 100, pinnedMax: 20 } } satisfies LlmConversationList);
-    if (url === '/api/llm/providers' || url === '/api/llm/admin/providers' || url === '/api/llm/prompts') return json(200, []);
+    if (url === '/api/llm/providers' || url === '/api/llm/admin/providers') return json(200, []);
+    if (url === '/api/llm/prompts') return json(200, [{ id: 'pr1', name: '세 줄', content: '세 줄로', updatedAt: new Date().toISOString() }]);
     if (method === 'GET' && url === `/api/llm/conversations/${ID}`) {
       return json(200, {
         ...summary(ID, '회의록 요약', false),
@@ -371,12 +372,15 @@ describe('예전 LLM 질문 — 도킹이 켜졌을 때 (FR-2809)', () => {
     expect(screen.queryByRole('link', { name: /회의록 요약/ })).toBeNull();
   });
 
-  it('내 지시문 화면의 왼쪽 칸도 새 대화를 권하지 않는다', async () => {
+  it('내 지시문도 읽기와 지우기만 된다 — 새로 쓰거나 고치는 길과 왼쪽 칸의 새 대화가 없다', async () => {
     renderAt('/llm/prompts');
     await screen.findByRole('heading', { level: 1, name: '내 지시문' });
     const side = within(document.getElementById('side')!);
     expect((await side.findByRole('link', { name: /회의록 요약/ })).getAttribute('href')).toBe(`/llm/basic/${ID}`);
     expect(side.queryByText('새 대화')).toBeNull();
+    expect(await screen.findByRole('button', { name: '세 줄 지우기' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '세 줄 고치기' })).toBeNull();
+    expect(screen.queryByRole('textbox')).toBeNull();
   });
 });
 
