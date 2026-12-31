@@ -27,6 +27,10 @@ export const SPACE_MEMBER_ROLES = ['owner', 'editor', 'viewer'] as const;
 export type SpaceMemberRole = (typeof SPACE_MEMBER_ROLES)[number];
 export const ASSIGNABLE_MEMBER_ROLES = ['editor', 'viewer'] as const;
 
+/** 페이지 하나의 제한 단계 (P23 C.1) — 없음 / 고칠 사람만 정함 / 볼 사람과 고칠 사람을 정함. 보기 제한만 하위가 물려받는다 */
+export const PAGE_RESTRICTIONS = ['none', 'edit', 'view'] as const;
+export type PageRestriction = (typeof PAGE_RESTRICTIONS)[number];
+
 /**
  * 문서(ProseMirror JSON) 스키마 버전. 노드·마크 허용 목록이 바뀌면 올린다.
  *

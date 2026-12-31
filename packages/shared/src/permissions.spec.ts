@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PASSWORD_POLICY } from './constants';
+import { PAGE_RESTRICTIONS, PASSWORD_POLICY, type SpaceMemberRole } from './constants';
 import {
   DELEGABLE_ACTIONS,
   DELEGATION,
@@ -13,10 +13,13 @@ import {
   countCharClasses,
   grantsForRole,
   isAdminRole,
+  pageAccess,
   passwordRuleText,
   spaceAccess,
   suspendProblem,
   unsuspendProblem,
+  type PageRestrictionLink,
+  type Principal,
 } from './permissions';
 
 const root = { id: 'r', role: 'root' as const };
@@ -311,6 +314,120 @@ describe('spaceAccess', () => {
         expect(spaceAccess({ ...other, grants: [g] }, team, 'editor', 3).canEditInfo).toBe(false);
       }
     });
+  });
+});
+
+describe('pageAccess — 페이지 하나의 판정 (P23 C.2, FR-2600·2601)', () => {
+  const team = { kind: 'team' as const, status: 'active' as const, createdBy: 'm' };
+  const personal = { kind: 'personal' as const, status: 'active' as const, createdBy: 'm' };
+  const NONE = { canRead: false, canWrite: false, canComment: false, canRestrict: false };
+  const ALL = { canRead: true, canWrite: true, canComment: true, canRestrict: true };
+  const READ = { ...NONE, canRead: true };
+
+  const link = (restriction: PageRestrictionLink['restriction'], mine: PageRestrictionLink['mine'] = null): PageRestrictionLink => ({ restriction, mine });
+  const free = link('none');
+  /** 팀 공간에서 그 역할로 본다. 역할이 없으면 Crew가 아니다 */
+  const inTeam = (who: Principal, role: SpaceMemberRole | null, chain: PageRestrictionLink[], over: Partial<typeof team> | { status: 'suspended' } = {}) =>
+    pageAccess(who, { kind: 'team', access: spaceAccess(who, { ...team, ...over }, role, 3) }, chain);
+
+  it('제한이 없으면 공간의 판정과 같다', () => {
+    expect(inTeam(other, 'editor', [free, free])).toEqual(ALL);
+    expect(inTeam(other, 'viewer', [free])).toEqual(READ);
+    expect(inTeam(other, null, [free])).toEqual(NONE);
+    expect(inTeam(member, 'owner', [free])).toEqual(ALL);
+    expect(inTeam(admin, null, [free])).toEqual(ALL);
+  });
+
+  it('**보기 제한은 목록에 있는 사람만 본다** — 고치는 것은 그 가운데 고칠 사람만', () => {
+    expect(inTeam(other, 'editor', [link('view')])).toEqual(NONE);
+    expect(inTeam(other, 'editor', [link('view', 'view')])).toEqual({ ...READ, canComment: true });
+    expect(inTeam(other, 'editor', [link('view', 'edit')])).toEqual(ALL);
+  });
+
+  it('**편집 제한은 누구나 보고 고칠 사람만 고친다** — 댓글은 공간에 쓸 수 있으면 단다 (쟁점 5)', () => {
+    expect(inTeam(other, 'editor', [link('edit')])).toEqual({ ...READ, canComment: true });
+    expect(inTeam(other, 'editor', [link('edit', 'edit')])).toEqual(ALL);
+    // 목록에 보는 사람으로만 있으면 고치지 못한다 — DB는 이런 줄을 만들지 않지만 판정은 기본 거부다
+    expect(inTeam(other, 'editor', [link('edit', 'view')])).toEqual({ ...READ, canComment: true });
+  });
+
+  it('**보기 제한은 물려받는다** — 위의 것과 자기 것을 둘 다 통과한 사람만 본다 (FR-2601)', () => {
+    expect(inTeam(other, 'editor', [free, free, link('view')])).toEqual(NONE);
+    expect(inTeam(other, 'editor', [link('view', 'edit'), link('view')])).toEqual(NONE);
+    expect(inTeam(other, 'editor', [link('view'), link('view', 'edit')])).toEqual(NONE);
+    expect(inTeam(other, 'editor', [link('view', 'edit'), free, link('view', 'view')])).toEqual(ALL);
+  });
+
+  it('물려받은 보기 제한은 고칠 사람을 가르지 않는다 — 고치는 것은 자기 줄만 본다', () => {
+    expect(inTeam(other, 'editor', [free, link('view', 'view')])).toEqual(ALL);
+  });
+
+  it('**편집 제한은 물려받지 않는다** — 그 페이지에만 (쟁점 1)', () => {
+    expect(inTeam(other, 'editor', [free, link('edit')])).toEqual(ALL);
+  });
+
+  it('**제한은 좁히기만 한다** — 목록에 있어도 공간의 판정을 넘지 못한다 (A.1-1)', () => {
+    expect(inTeam(other, null, [link('view', 'edit')])).toEqual(NONE);
+    expect(inTeam(other, 'viewer', [link('view', 'edit')])).toEqual(READ);
+    expect(inTeam(other, 'viewer', [link('edit', 'edit')])).toEqual(READ);
+  });
+
+  it('관리자와 공간의 주인은 제한을 지나간다 (쟁점 2)', () => {
+    for (const chain of [[link('view')], [link('edit')], [free, link('view')]]) {
+      expect(inTeam(admin, null, chain)).toEqual(ALL);
+      expect(inTeam(root, null, chain)).toEqual(ALL);
+      expect(inTeam(member, 'owner', chain)).toEqual(ALL);
+    }
+  });
+
+  it('**스페이스 관리 전체를 받은 member는 지나가지 않는다** — 내용을 읽지 않는 권한이다 (P15)', () => {
+    const overseer = { ...other, grants: ['space.oversee'] };
+    expect(inTeam(overseer, null, [free])).toEqual(NONE);
+    expect(inTeam(overseer, 'editor', [link('view')])).toEqual(NONE);
+    expect(inTeam(overseer, 'editor', [link('edit')])).toEqual({ ...READ, canComment: true });
+  });
+
+  it('중지된 공간에서는 관리자도 고치거나 제한을 바꾸지 못한다', () => {
+    expect(inTeam(admin, null, [link('view')], { status: 'suspended' })).toEqual(READ);
+    expect(inTeam(member, 'owner', [free], { status: 'suspended' })).toEqual(READ);
+    expect(inTeam(other, 'editor', [link('view', 'edit')], { status: 'suspended' })).toEqual(READ);
+  });
+
+  it('개인 공간에서는 제한을 걸지 못한다 (A.1-4)', () => {
+    const own = (who: Principal) => pageAccess(who, { kind: 'personal', access: spaceAccess(who, personal, null, 0) }, [free]);
+    expect(own(member)).toEqual({ ...ALL, canRestrict: false });
+    expect(own(admin)).toEqual({ ...ALL, canRestrict: false });
+    expect(own(other)).toEqual(NONE);
+  });
+
+  it('**읽지 못하면 아무것도 못 한다** — 공간이 쓰기만 참으로 말해도 (Crew에서 빠진 만든 사람, 보류 36)', () => {
+    const gone = spaceAccess(member, team, null, 2);
+    expect(gone).toMatchObject({ canRead: false, canWrite: true, isOwner: true });
+    expect(pageAccess(member, { kind: 'team', access: gone }, [free])).toEqual(NONE);
+  });
+
+  it('빈 사슬과 비로그인은 전부 거부 — 관리자여도', () => {
+    expect(inTeam(admin, null, [])).toEqual(NONE);
+    expect(inTeam(member, 'owner', [])).toEqual(NONE);
+    expect(pageAccess(null, { kind: 'team', access: spaceAccess(admin, team, null, 1) }, [free])).toEqual(NONE);
+  });
+
+  it('**읽을 수 있으면 조상도 모두 읽을 수 있다** — 빵부스러기를 따로 거르지 않는 근거. 깊이 3의 모든 사슬에서', () => {
+    const links = PAGE_RESTRICTIONS.flatMap((r) => ([null, 'view', 'edit'] as const).map((m) => link(r, m)));
+    let readable = 0;
+    for (const role of ['owner', 'editor', 'viewer', null] as const)
+      for (const a of links)
+        for (const b of links)
+          for (const c of links) {
+            const got = inTeam(other, role, [a, b, c]);
+            // 어떤 사슬에서도 고치기·댓글·제한은 읽기를 넘지 않는다
+            if (!got.canRead) expect(got).toEqual(NONE);
+            if (!got.canRead) continue;
+            readable += 1;
+            expect(inTeam(other, role, [b, c]).canRead).toBe(true);
+            expect(inTeam(other, role, [c]).canRead).toBe(true);
+          }
+    expect(readable).toBeGreaterThan(0);
   });
 });
 
