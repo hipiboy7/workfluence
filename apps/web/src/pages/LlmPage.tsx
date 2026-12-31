@@ -13,13 +13,25 @@ import { useNavigate, useParams } from 'react-router';
 import { api } from '../api';
 import { writeClipboard } from '../components/clipboard';
 import { useConfirm } from '../components/ConfirmDialog';
-import { CopyIcon } from '../components/icons';
+import { CopyIcon, SendIcon, StopIcon } from '../components/icons';
 import { LlmSideNav } from '../components/LlmSideNav';
 import { askLlm, batchLlmEvents, chatReducer, initialChat, statusLabel, waitLabel } from '../components/llmStream';
-import { EmptyState, Field, FormActions, Loading, Notice, Page, PageHeader, StatusBadge } from '../components/ui';
+import { EmptyState, Loading, Notice, Page, PageHeader, StatusBadge, useFade } from '../components/ui';
 import { SideSlot } from '../layout/AppLayout';
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** 빈 대화의 추천 (P24 FR-2705) — 누르면 질문 칸에 첫머리를 넣는다. 보내지는 않는다 */
+const HINTS = [
+  { title: '회의록 요약', desc: '붙여 넣은 회의록을 결정과 할 일로 나눈다', text: '아래 회의록을 결정한 것과 할 일로 나눠 요약해 줘.\n\n' },
+  { title: '문장 다듬기', desc: '뜻은 두고 읽기 쉽게 고친다', text: '아래 글을 뜻은 그대로 두고 읽기 쉽게 다듬어 줘.\n\n' },
+  { title: '코드 설명', desc: '무엇을 하는 코드인지 차례로 푼다', text: '아래 코드가 무엇을 하는지 차례로 설명해 줘.\n\n' },
+] as const;
+/** 추천의 첫머리를 **쓰던 질문 앞에** 붙인다 — 쓰던 글은 지우지 않는다. 이미 추천의 첫머리로 시작하면 그것만 바꾼다 */
+const withHint = (text: string, cur: string) => {
+  const had = HINTS.find((h) => cur.startsWith(h.text));
+  return text + (had ? cur.slice(had.text.length) : cur);
+};
 
 type EndEvent = Extract<LlmStreamEvent, { type: 'end' }>;
 
@@ -76,6 +88,8 @@ export function LlmPage() {
   const [question, setQuestion] = useState('');
   const [pageError, setPageError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  useFade(copied, setCopied);
+  const questionRef = useRef<HTMLTextAreaElement>(null);
   const [chat, dispatch] = useReducer(chatReducer, initialChat);
   const [confirm, dialog] = useConfirm();
   const running = useRef<RunningAsk | null>(null);
@@ -277,7 +291,7 @@ export function LlmPage() {
   const hasMessages = (conversation?.messages.length ?? 0) > 0 || !!chat.live;
 
   return (
-    <Page width="read">
+    <Page className="talk">
       {dialog}
       <SideSlot>
         <LlmSideNav
@@ -341,7 +355,7 @@ export function LlmPage() {
                   <p className="muted small">나</p>
                   <div className="llm-text">{chat.live.question}</div>
                 </li>
-                <li className="llm-msg llm-assistant" aria-live="polite" aria-label="흘러나오는 답">
+                <li className={`llm-msg llm-assistant${busy && chat.live.answer ? ' streaming' : ''}`} aria-live="polite" aria-label="흘러나오는 답">
                   <p className="muted small">
                     {provider?.model ?? 'LLM'}
                     {busy && (
@@ -365,7 +379,27 @@ export function LlmPage() {
             )}
           </ol>
         ) : !id ? (
-          <EmptyState title="아직 주고받은 말이 없다" description="지시문과 LLM을 고르고 아래 칸에 질문을 쓴다. 답은 흘러나오는 대로 보인다." />
+          <>
+            <EmptyState title="아직 주고받은 말이 없다" description="지시문과 LLM을 고르고 아래 칸에 질문을 쓴다. 답은 흘러나오는 대로 보인다." />
+            {!!providers?.length && (
+              <ul className="talk-hints" aria-label="추천">
+                {HINTS.map((h) => (
+                  <li key={h.title}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuestion((cur) => withHint(h.text, cur));
+                        questionRef.current?.focus();
+                      }}
+                    >
+                      <strong>{h.title}</strong>
+                      <span>{h.desc}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
         ) : (
           !conversation && !pageError && <Loading />
         )}
@@ -374,17 +408,33 @@ export function LlmPage() {
         {chat.error && <Notice kind="error">{chat.error}</Notice>}
         {chat.notice && <Notice kind="info">{chat.notice}</Notice>}
         {copied && (
-          <p className="muted small" role="status">
+          <p className="copy-toast" role="status">
             {copied}
           </p>
         )}
 
+        {/* 입력창 한 상자 (P24 FR-2705) — 쓰는 칸, 그 아래 줄에 고르기(왼쪽)와 보내기(오른쪽 끝) */}
         <form className="llm-compose" onSubmit={submit}>
-          {(!conversation || (providers && providers.length > 0)) && (
-            <div className="inline-form">
+          <div className="compose-box">
+            <label className="sr-only" htmlFor="llm-question">
+              질문
+            </label>
+            <textarea
+              id="llm-question"
+              ref={questionRef}
+              rows={2}
+              value={question}
+              maxLength={LLM_LIMITS.questionMaxChars}
+              placeholder="무엇이든 묻는다"
+              aria-describedby="llm-question-help"
+              onChange={(e) => setQuestion(e.target.value)}
+              onKeyDown={onKey}
+            />
+            <div className="compose-row">
               {!conversation && (
-                <Field id="llm-prompt" label="지시문">
-                  <select id="llm-prompt" className="w-m" value={promptId} onChange={(e) => setPromptId(e.target.value)} disabled={busy}>
+                <span className="compose-chip">
+                  <label htmlFor="llm-prompt">지시문</label>
+                  <select id="llm-prompt" value={promptId} onChange={(e) => setPromptId(e.target.value)} disabled={busy}>
                     <option value="">(없음)</option>
                     {prompts.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -392,48 +442,43 @@ export function LlmPage() {
                       </option>
                     ))}
                   </select>
-                </Field>
+                </span>
               )}
               {providers && providers.length > 0 && (
-                <Field id="llm-provider" label="LLM">
-                  <select id="llm-provider" className="w-m" value={providerId} onChange={(e) => setProviderId(e.target.value)} disabled={busy}>
+                <span className="compose-chip">
+                  <label htmlFor="llm-provider">LLM</label>
+                  <select id="llm-provider" value={providerId} onChange={(e) => setProviderId(e.target.value)} disabled={busy}>
                     {providers.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name} · {p.model}
                       </option>
                     ))}
                   </select>
-                </Field>
+                </span>
               )}
-            </div>
-          )}
-          {/* 안내는 칸 아래 도움말이다 — 자리표시(placeholder)는 쓰기 시작하면 사라진다 (P17 J.5.3) */}
-          <Field id="llm-question" label="질문" help="Ctrl+Enter로 보낸다(Enter는 줄 바꿈). 위키 페이지의 '텍스트 복사'·'마크다운 복사'로 가져온 내용을 붙여 넣어도 된다.">
-            <textarea
-              id="llm-question"
-              className="w-full"
-              rows={5}
-              value={question}
-              maxLength={LLM_LIMITS.questionMaxChars}
-              onChange={(e) => setQuestion(e.target.value)}
-              onKeyDown={onKey}
-            />
-          </Field>
-          {/* 중지는 보내기와 **다른 자리의 다른 단추**다 — 보내기를 두 번 누른 둘째 번이 중지에 닿지 않게(보내기는 제자리에서 막히고 중지는 그 옆에 생긴다).
-              흐름이 열려야(서버가 자리를 잡아야) 누른다 */}
-          <FormActions>
-            <button type="submit" className="primary" disabled={busy || !providerId || !question.trim()}>
-              보내기
-            </button>
-            {busy && (
-              <>
-                <button type="button" className="danger" onClick={stop} disabled={chat.phase !== 'streaming'}>
-                  {chat.phase === 'stopping' ? '멈추는 중…' : '중지'}
+              {/* 중지는 보내기와 **다른 자리의 다른 단추**다 — 보내기를 두 번 누른 둘째 번이 중지에 닿지 않게(보내기는 오른쪽 끝 제자리에서 막히고
+                  중지는 그 왼쪽에 생긴다). 흐름이 열려야(서버가 자리를 잡아야) 누른다 */}
+              <span className="compose-end">
+                {busy && (
+                  <>
+                    <span className="muted small">페이지를 떠나도 멈춘다 — 받은 데까지 저장한다</span>
+                    <button type="button" className="stop" onClick={stop} disabled={chat.phase !== 'streaming'} title="중지">
+                      <StopIcon />
+                      <span className="sr-only">{chat.phase === 'stopping' ? '멈추는 중…' : '중지'}</span>
+                    </button>
+                  </>
+                )}
+                <button type="submit" className="send" disabled={busy || !providerId || !question.trim()} title="보내기 (Ctrl+Enter)">
+                  <SendIcon />
+                  <span className="sr-only">보내기</span>
                 </button>
-                <span className="muted small">페이지를 떠나도 멈춘다 — 받은 데까지 저장한다</span>
-              </>
-            )}
-          </FormActions>
+              </span>
+            </div>
+          </div>
+          {/* 안내는 칸 아래 도움말이다 — 자리표시(placeholder)는 쓰기 시작하면 사라진다 (P17 J.5.3) */}
+          <p id="llm-question-help" className="compose-help">
+            Ctrl+Enter로 보낸다(Enter는 줄 바꿈). 위키 페이지의 '텍스트 복사'·'마크다운 복사'로 가져온 내용을 붙여 넣어도 된다.
+          </p>
         </form>
       </section>
     </Page>

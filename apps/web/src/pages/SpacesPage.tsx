@@ -75,7 +75,7 @@ export function SpacesPage() {
   };
 
   return (
-    <Page>
+    <Page className="home">
       <PageHeader
         title="스페이스"
         description="참여 중인 팀 스페이스와 개인 작업 공간이다."
