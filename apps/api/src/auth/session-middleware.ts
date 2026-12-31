@@ -22,6 +22,16 @@ type SessionEnv = Pick<AppEnv, 'WF_SESSION_SECRET' | 'WF_ENV' | 'WF_SESSION_IDLE
  * 세션 내용을 바꾸는 요청이면 저장(`set`)이 만료를 새로 쓴다 — 알림 수를 묻는 요청은 세션을 바꾸지 않는다(가드가 얹는 `cookie.maxAge`는 바뀐 것으로 치지 않는다)
  */
 export function sessionMiddleware(pool: Pool, env: SessionEnv): RequestHandler {
+  return sessionMiddlewares(pool, env).auto;
+}
+
+/**
+ * 같은 저장소를 쓰는 셋 — `normal`(늘린다)·`quiet`(읽기만)·`auto`(배경 표시로 고른다). 도킹의 중계는 표시가 아니라 **메서드로** 고른다(P25 FR-2805) — 칸 안의
+ * 모듈은 우리 표시를 모르고, 스스로 보내는 읽기(SSE·주기 요청)가 유휴 만료를 없애면 안 된다
+ */
+export type SessionMiddlewares = { normal: RequestHandler; quiet: RequestHandler; auto: RequestHandler };
+
+export function sessionMiddlewares(pool: Pool, env: SessionEnv): SessionMiddlewares {
   const PgStore = connectPgSimple(session);
   const base = {
     name: SESSION_COOKIE,
@@ -40,6 +50,7 @@ export function sessionMiddleware(pool: Pool, env: SessionEnv): RequestHandler {
   const quietStore = new PgStore({ pool, tableName: 'sessions', createTableIfMissing: false, pruneSessionInterval: false });
   quietStore.touch = (_sid, _sess, callback) => callback?.();
   const quiet = session({ ...base, rolling: false, store: quietStore });
-  return (req: Request, res: Response, next: NextFunction) =>
+  const auto = (req: Request, res: Response, next: NextFunction) =>
     (req.headers[BACKGROUND_HEADER] === BACKGROUND_HEADER_VALUE ? quiet : normal)(req, res, next);
+  return { normal, quiet, auto };
 }

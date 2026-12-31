@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { onFrameFocus } from './dockFrame';
 
 type DropdownMenuProps = {
   /** 바깥 감싸개 클래스 (예: `account-menu`, `more-menu`) */
@@ -59,7 +60,9 @@ export function DropdownMenu({
     };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
+    const offFrame = onFrameFocus(() => setOpen(false));
     return () => {
+      offFrame();
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('keydown', onKey);
     };

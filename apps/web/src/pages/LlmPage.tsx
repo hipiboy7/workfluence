@@ -13,9 +13,10 @@ import { useNavigate, useParams } from 'react-router';
 import { api } from '../api';
 import { writeClipboard } from '../components/clipboard';
 import { useConfirm } from '../components/ConfirmDialog';
-import { CopyIcon, SendIcon, StopIcon } from '../components/icons';
+import { SendIcon, StopIcon } from '../components/icons';
+import { LlmSavedMessage } from '../components/LlmSavedMessage';
 import { LlmSideNav } from '../components/LlmSideNav';
-import { askLlm, batchLlmEvents, chatReducer, initialChat, statusLabel, waitLabel } from '../components/llmStream';
+import { askLlm, batchLlmEvents, chatReducer, initialChat, waitLabel } from '../components/llmStream';
 import { EmptyState, Loading, Notice, Page, PageHeader, StatusBadge, useFade } from '../components/ui';
 import { SideSlot } from '../layout/AppLayout';
 
@@ -327,28 +328,9 @@ export function LlmPage() {
 
         {hasMessages ? (
           <ol className="llm-messages" aria-label="메시지">
-            {conversation?.messages.map((m) => {
-              const label = statusLabel(m.status);
-              return (
-                <li key={m.id} className={`llm-msg llm-${m.role}`}>
-                  <p className="muted small">
-                    {m.role === 'user' ? '나' : (m.model ?? 'LLM')}
-                    {label && (
-                      <>
-                        {' '}
-                        <StatusBadge kind={m.status === 'failed' ? 'bad' : 'paused'}>{label}</StatusBadge>
-                      </>
-                    )}
-                  </p>
-                  <div className="llm-text">{m.content}</div>
-                  {m.role === 'assistant' && (
-                    <button type="button" className="subtle sm" onClick={() => void copyAnswer(m.content)}>
-                      <CopyIcon /> 답 복사
-                    </button>
-                  )}
-                </li>
-              );
-            })}
+            {conversation?.messages.map((m) => (
+              <LlmSavedMessage key={m.id} message={m} onCopy={(t) => void copyAnswer(t)} />
+            ))}
             {chat.live && (
               <>
                 <li className="llm-msg llm-user">

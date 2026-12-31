@@ -9,6 +9,7 @@ import { BrandMark, ChevronIcon, MenuIcon } from '../components/icons';
 import { ROLE_NAMES } from '../components/displayNames';
 import { NotificationBell } from '../components/NotificationBell';
 import { ThemeButton, ThemeMenuRow } from '../components/ThemeControls';
+import { useDock } from '../dock';
 
 /**
  * 한 틀 (P17 설계서 J.3, FR-1850) — 로그인한 모든 화면이 위 막대 + 왼쪽 칸 + 본문이다. 화면은 틀을 스스로 그리지 않는다(중첩 경로가 씌운다).
@@ -28,6 +29,17 @@ export function SideSlot({ children }: { children: ReactNode }) {
   useLayoutEffect(() => (claim ? claim() : undefined), [claim]);
   if (!ctx) return <div className="side-inline">{children}</div>;
   return ctx.el ? createPortal(children, ctx.el) : null;
+}
+
+const FillContext = createContext<((focusId: string) => () => void) | null>(null);
+
+/**
+ * **꽉 채우는 화면** (P25_설계서_Dock C.4) — 왼쪽 칸·접기 단추·본문 여백을 두지 않고 위 막대 아래를 통째로 그 화면에 준다. `focusId`는 "본문 바로가기"가 갈
+ * 곳이다. 화면을 떠나면 틀이 돌아온다
+ */
+export function useFillScreen(focusId: string) {
+  const fill = useContext(FillContext);
+  useLayoutEffect(() => (fill ? fill(focusId) : undefined), [fill, focusId]);
 }
 
 /** 관리 화면 — 권한 있는 것만 보인다. 판정은 서버의 가드와 같은 `can()`(위임까지 — P11 D.1·P15 D.5) */
@@ -75,6 +87,9 @@ export function AppLayout({ children }: { children?: ReactNode }) {
   const { me, logout } = useAuth();
   const nav = useNavigate();
   const { pathname } = useLocation();
+  const { status: dock } = useDock();
+  /** 꽉 채우는 화면이 차지했으면 "본문 바로가기"가 갈 곳의 id */
+  const [fill, setFill] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(initialCollapsed);
   const [slotEl, setSlotEl] = useState<HTMLElement | null>(null);
   const [claims, setClaims] = useState(0);
@@ -97,8 +112,10 @@ export function AppLayout({ children }: { children?: ReactNode }) {
     });
   }, []);
 
-  // Ctrl+[ — 왼쪽 칸 접기·펴기 (J.3.3)
+  // Ctrl+[ — 왼쪽 칸 접기·펴기 (J.3.3). 꽉 채우는 화면에는 접을 칸이 없다 — 보이지 않게 바뀌어 다음 화면에서 사라지지 않게 듣지 않는다
+  const noSide = fill !== null;
   useEffect(() => {
+    if (noSide) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.key === '[' && !typing(e.target)) {
         e.preventDefault();
@@ -107,8 +124,12 @@ export function AppLayout({ children }: { children?: ReactNode }) {
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [toggle]);
+  }, [toggle, noSide]);
 
+  const claimFill = useCallback((focusId: string) => {
+    setFill(focusId);
+    return () => setFill(null);
+  }, []);
   const claim = useCallback(() => {
     setClaims((n) => n + 1);
     return () => setClaims((n) => n - 1);
@@ -122,21 +143,24 @@ export function AppLayout({ children }: { children?: ReactNode }) {
 
   return (
     <SideContext.Provider value={side}>
-      <a className="skip-link" href="#main">
+      {/* 끼운 칸은 주소의 `#`만으로는 초점이 가지 않는 브라우저가 있어 손으로도 옮긴다 */}
+      <a className="skip-link" href={`#${fill ?? 'main'}`} onClick={() => document.getElementById(fill ?? 'main')?.focus()}>
         본문 바로가기
       </a>
       <header className="topbar">
-        <button
-          type="button"
-          className="icon"
-          aria-label={collapsed ? '왼쪽 칸 펴기' : '왼쪽 칸 접기'}
-          aria-expanded={!collapsed}
-          aria-controls="side"
-          title="왼쪽 칸 접기·펴기 (Ctrl+[)"
-          onClick={toggle}
-        >
-          <MenuIcon />
-        </button>
+        {!noSide && (
+          <button
+            type="button"
+            className="icon"
+            aria-label={collapsed ? '왼쪽 칸 펴기' : '왼쪽 칸 접기'}
+            aria-expanded={!collapsed}
+            aria-controls="side"
+            title="왼쪽 칸 접기·펴기 (Ctrl+[)"
+            onClick={toggle}
+          >
+            <MenuIcon />
+          </button>
+        )}
         <Link className="brand" to="/">
           <BrandMark size={24} />
           <span>workfluence</span>
@@ -155,7 +179,8 @@ export function AppLayout({ children }: { children?: ReactNode }) {
             </li>
             <li>
               <Link to="/llm" aria-current={here('llm')}>
-                LLM 질문
+                {/* 도킹이 켜져 있으면 모듈이 알린 이름이다 (P25 FR-2806). 아직 모르면 예전 글자다 */}
+                {dock?.enabled ? dock.name : 'LLM 질문'}
               </Link>
             </li>
             {chatEnabled && (
@@ -182,16 +207,18 @@ export function AppLayout({ children }: { children?: ReactNode }) {
         <div className="topbar-right">
           <NotificationBell />
           <ThemeButton />
-          <AccountMenu me={me} onLogout={() => void logout().then(() => nav('/login'))} />
+          <AccountMenu me={me} oldLlm={!!dock?.enabled} onLogout={() => void logout().then(() => nav('/login'))} />
         </div>
       </header>
-      <div className={`app-body${collapsed ? ' side-collapsed' : ''}`}>
-        <div className="side" id="side">
-          {claims === 0 && <DefaultSideNav admin={admin} pathname={pathname} />}
-          <div ref={setSlotEl} />
-        </div>
+      <div className={`app-body${noSide ? ' fill' : collapsed ? ' side-collapsed' : ''}`}>
+        {!noSide && (
+          <div className="side" id="side">
+            {claims === 0 && <DefaultSideNav admin={admin} pathname={pathname} prompts={!dock?.enabled} />}
+            <div ref={setSlotEl} />
+          </div>
+        )}
         <main className="app-main" id="main" tabIndex={-1}>
-          {children ?? <Outlet />}
+          <FillContext.Provider value={claimFill}>{children ?? <Outlet />}</FillContext.Provider>
         </main>
       </div>
     </SideContext.Provider>
@@ -199,7 +226,7 @@ export function AppLayout({ children }: { children?: ReactNode }) {
 }
 
 /** B안 큰 문제 2: API 토큰·비밀번호 변경·화면(밝게·어둡게, P24)·로그아웃을 공용 드롭다운 메뉴(`DropdownMenu`)로 묶는다 */
-function AccountMenu({ me, onLogout }: { me: MeView; onLogout: () => void }) {
+function AccountMenu({ me, oldLlm, onLogout }: { me: MeView; /** 도킹이 켜졌다 — 예전 대화로 가는 길을 둔다 (P25 FR-2809) */ oldLlm: boolean; onLogout: () => void }) {
   const { pathname } = useLocation();
   const initial = (me.displayName || me.username).slice(0, 1);
 
@@ -230,6 +257,11 @@ function AccountMenu({ me, onLogout }: { me: MeView; onLogout: () => void }) {
           <Link role="menuitem" className="menu-item" to="/account/tokens" onClick={() => close({ restoreFocus: false })}>
             API 토큰
           </Link>
+          {oldLlm && (
+            <Link role="menuitem" className="menu-item" to="/llm/basic" onClick={() => close({ restoreFocus: false })}>
+              예전 LLM 질문
+            </Link>
+          )}
           {me.hasPassword && (
             <Link role="menuitem" className="menu-item" to="/change-password" onClick={() => close({ restoreFocus: false })}>
               비밀번호 변경
@@ -256,7 +288,7 @@ function AccountMenu({ me, onLogout }: { me: MeView; onLogout: () => void }) {
 }
 
 /** 기본 문맥의 왼쪽 칸 — 바로가기와 관리 (J.3.3). 제목(heading)을 두지 않는다 — 묶음 이름은 nav의 이름과 작은 회색 글이다 */
-function DefaultSideNav({ admin, pathname }: { admin: { to: string; label: string }[]; pathname: string }) {
+function DefaultSideNav({ admin, pathname, prompts }: { admin: { to: string; label: string }[]; pathname: string; /** 도킹이 켜지면 지시문을 고를 곳이 없다 — 예전 LLM 질문의 왼쪽 칸에만 둔다 */ prompts: boolean }) {
   const cur = (to: string) => (pathname === to ? ('page' as const) : undefined);
   return (
     <>
@@ -270,11 +302,13 @@ function DefaultSideNav({ admin, pathname }: { admin: { to: string; label: strin
               알림함
             </Link>
           </li>
-          <li>
-            <Link className="side-item" to="/llm/prompts" aria-current={cur('/llm/prompts')}>
-              내 지시문
-            </Link>
-          </li>
+          {prompts && (
+            <li>
+              <Link className="side-item" to="/llm/prompts" aria-current={cur('/llm/prompts')}>
+                내 지시문
+              </Link>
+            </li>
+          )}
         </ul>
       </nav>
       {admin.length > 0 && (

@@ -335,3 +335,48 @@ describe('채팅 설정의 교차 검증 (P21 자체 점검 10)', () => {
     expect(() => parseEnv({ ...base, WF_CHAT_ENABLED: 'false', WF_CHAT_MAX_MESSAGE_CHARS: '50000' })).not.toThrow();
   });
 });
+
+describe('도킹 — 바깥의 대화 모듈 (P25_설계서_Dock FR-2800)', () => {
+  const secret = 'd'.repeat(32);
+
+  it('비면 쓰지 않는다 — 기다림 30초, 이름은 "AI 도우미"', () => {
+    const env = parseEnv(valid);
+    expect([env.WF_DOCK_URL, env.WF_DOCK_SECRET, env.WF_DOCK_TIMEOUT_MS, env.WF_DOCK_NAME]).toEqual(['', '', 30_000, 'AI 도우미']);
+  });
+
+  it('주소는 호스트와 포트로 맞춰 둔다', () => {
+    const env = parseEnv({ ...valid, WF_DOCK_URL: 'http://dock:47800/', WF_DOCK_SECRET: secret, WF_DOCK_NAME: '시험 도우미', WF_DOCK_TIMEOUT_MS: '5000' });
+    expect([env.WF_DOCK_URL, env.WF_DOCK_SECRET, env.WF_DOCK_TIMEOUT_MS, env.WF_DOCK_NAME]).toEqual(['http://dock:47800', secret, 5_000, '시험 도우미']);
+  });
+
+  it('**주소만 있고 비밀 글이 없으면 기동 실패** — 메뉴는 있는데 모듈이 모두 거절하는 상태가 된다', () => {
+    expect(() => parseEnv({ ...valid, WF_DOCK_URL: 'http://dock:47800' })).toThrow(/WF_DOCK_SECRET/);
+    // 떼는 법은 주소를 비우는 것이다 — 비밀 글이 남아 있어도 뜬다
+    expect(parseEnv({ ...valid, WF_DOCK_SECRET: secret }).WF_DOCK_URL).toBe('');
+  });
+
+  it('**비밀 글은 32자 이상이고 다른 비밀 값과 다르다** — 모듈이 이 값을 안다. 오류 문장에 값이 없다', () => {
+    const url = { WF_DOCK_URL: 'http://dock:47800' };
+    expect(() => parseEnv({ ...valid, ...url, WF_DOCK_SECRET: 'too-short-secret' })).toThrow(/32자/);
+    try {
+      parseEnv({ ...valid, ...url, WF_DOCK_SECRET: 'too-short-secret' });
+    } catch (e) {
+      expect(String(e)).not.toContain('too-short-secret');
+    }
+    expect(() => parseEnv({ ...valid, ...url, WF_DOCK_SECRET: valid.WF_SESSION_SECRET })).toThrow(/다른 값/);
+    expect(() => parseEnv({ ...valid, ...url, WF_API_JWT_SECRET: secret, WF_DOCK_SECRET: secret })).toThrow(/다른 값/);
+  });
+
+  it('주소·이름·기다림의 모양이 틀리면 기동 실패', () => {
+    const on = { WF_DOCK_SECRET: secret };
+    for (const u of ['dock:47800', 'http://u:p@dock', 'http://dock/x', 'http://dock?k=v']) expect(() => parseEnv({ ...valid, ...on, WF_DOCK_URL: u }), u).toThrow(/WF_DOCK_URL/);
+    expect(() => parseEnv({ ...valid, WF_DOCK_NAME: '가'.repeat(41) })).toThrow(/WF_DOCK_NAME/);
+    expect(() => parseEnv({ ...valid, WF_DOCK_NAME: '  ' })).toThrow(/WF_DOCK_NAME/);
+    expect(() => parseEnv({ ...valid, WF_DOCK_TIMEOUT_MS: '10' })).toThrow(/WF_DOCK_TIMEOUT_MS/);
+  });
+
+  it('**compose가 네 키를 모두 앱에 넘긴다** — 넘기지 않는 키는 `.env`에 적어도 조용히 무시된다', () => {
+    const compose = readFileSync(resolve(__dirname, '../../../deploy/compose.yml'), 'utf8');
+    for (const k of ENV_KEYS.filter((x) => x.startsWith('WF_DOCK_'))) expect(compose, k).toContain(`${k}: \${${k}:-`);
+  });
+});

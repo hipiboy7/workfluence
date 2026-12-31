@@ -375,6 +375,7 @@ function restrictData() {
 
 /** 처음 실행 — `.env.example`을 바탕으로 비밀 값을 무작위로 만든다. 비밀은 이 파일에만 있다 */
 function createSettings() {
+  // 아래에 없는 키(메일·채팅·도킹 WF_DOCK_* 등)는 env.example의 값 그대로다 — 도킹은 비어 있어 체험에서는 예전 'LLM 질문'이 뜬다
   const s = parseEnv(readFileSync(join(APP, 'env.example'), 'utf8'));
   Object.assign(s, {
     // production이면 쿠키에 Secure가 붙어 http로 로그인하지 못한다(windows시연가이드 4.2절)

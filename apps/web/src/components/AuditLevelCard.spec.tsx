@@ -47,7 +47,7 @@ describe('AuditLevelCard', () => {
     expect(screen.getByText('남기지 않는 것: 실시간 편집 자동 저장')).toBeTruthy();
     expect(minimal.getAttribute('aria-describedby')).toBe('audit-level-1-dropped');
     expect(document.getElementById('audit-level-1-dropped')!.textContent).toBe(
-      '남기지 않는 것: 첨부 받기, HTML 내보내기, 실시간 편집 자동 저장, 메일 발송 성공, LLM 질문',
+      '남기지 않는 것: 첨부 받기, HTML 내보내기, 실시간 편집 자동 저장, 메일 발송 성공, LLM 질문, 도우미 모듈 질문',
     );
     // 같은 단계로는 저장하지 않는다
     expect((screen.getByRole('button', { name: '단계 저장' }) as HTMLButtonElement).disabled).toBe(true);

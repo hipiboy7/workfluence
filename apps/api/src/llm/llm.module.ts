@@ -43,6 +43,7 @@ import { ZodPipe } from '../common/zod.pipe';
 import { APP_ENV, type AppEnvToken } from '../config/config.module';
 import { LlmAskService } from './ask.service';
 import { LlmConversationsService } from './conversations.service';
+import { LlmWriteGuard } from './llm-write.guard';
 import { LLM_CLIENT } from './llm.provider';
 import { OpenAiCompatClient } from './openai.client';
 import { LlmPromptsService } from './prompts.service';
@@ -53,6 +54,7 @@ import { NdjsonSink } from './stream.sink';
 
 /**
  * 사내 LLM 질문 API (P10_설계서_Llm F절). 가드는 로그인만 본다 — **데이터 범위는 서비스가 좁힌다**(모든 질의에 `user_id = 나`).
+ * 도킹이 켜진 설치에서는 읽기·지우기·고정 풀기만 된다(`LlmWriteGuard`, P25 FR-2809). LLM 연결 관리(아래)는 그대로다
  */
 @Controller('api/llm')
 @UseGuards(AuthGuard)
@@ -76,11 +78,13 @@ export class LlmController {
   }
 
   @Post('prompts')
+  @UseGuards(LlmWriteGuard)
   createPrompt(@Body(new ZodPipe(createLlmPromptDto)) dto: CreateLlmPromptDto, @CurrentUser() me: SessionUser): Promise<LlmPromptView> {
     return this.prompts.create(me, dto);
   }
 
   @Patch('prompts/:id')
+  @UseGuards(LlmWriteGuard)
   updatePrompt(
     @Param('id', UuidPipe) id: string,
     @Body(new ZodPipe(updateLlmPromptDto)) dto: UpdateLlmPromptDto,
@@ -112,6 +116,7 @@ export class LlmController {
   }
 
   @Put('conversations/:id/pin')
+  @UseGuards(LlmWriteGuard)
   async pin(@Param('id', UuidPipe) id: string, @CurrentUser() me: SessionUser): Promise<{ ok: true }> {
     await this.conversations.pin(me, id);
     return { ok: true };
@@ -128,6 +133,7 @@ export class LlmController {
    * `end` 한 줄로 말한다. 응답은 직접 쓴다(`@Res()`) — Nest가 JSON으로 감싸지 않게.
    */
   @Post('ask')
+  @UseGuards(LlmWriteGuard)
   async askLlm(@Body(new ZodPipe(llmAskDto)) dto: LlmAskDto, @CurrentUser() me: SessionUser, @Req() req: Request, @Res() res: Response): Promise<void> {
     // 세션까지 적어 둔다 — 로그아웃은 그 세션의 답만 멈춘다 (FR-1121)
     const prepared = await this.ask.prepare(me, dto, req.sessionID ?? null);
