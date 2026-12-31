@@ -2,6 +2,8 @@ import type { AppEnv, Principal } from '@workfluence/shared';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import { buffer } from 'node:stream/consumers';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { pages, users } from '../db/schema';
@@ -25,8 +27,8 @@ const env = (maxMb = 20) => ({ WF_STORAGE_PATH: root, WF_UPLOAD_MAX_MB: maxMb })
 /** 정책값은 실제 서비스를 쓴다 — DB가 비면 환경변수·코드 기본값으로 떨어지는 것까지가 동작이다 */
 const settingsFor = (maxMb = 20) => new SettingsService(db, env(maxMb));
 const file = (over: Partial<UploadedFileLike> = {}): UploadedFileLike => {
-  const buffer = over.buffer ?? Buffer.from('%PDF-1.4 내용');
-  return { originalname: 'report.pdf', mimetype: 'application/pdf', size: buffer.length, buffer, ...over, ...(over.buffer ? { size: over.size ?? buffer.length } : {}) };
+  const bytes = over.buffer ?? Buffer.from('%PDF-1.4 내용');
+  return { originalname: 'report.pdf', mimetype: 'application/pdf', size: bytes.length, buffer: bytes, ...over, ...(over.buffer ? { size: over.size ?? bytes.length } : {}) };
 };
 
 async function user(username: string, role: 'root' | 'admin' | 'member' = 'member'): Promise<Principal> {
@@ -200,6 +202,7 @@ describe('권한 (FR-416)', () => {
 describe('본문의 그림 (P22 FR-2510 · FR-2550)', () => {
   const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
   const png = (bytes = PNG) => file({ originalname: '그림.png', mimetype: 'image/png', buffer: bytes });
+  const once = (...srcs: string[]) => new Map(srcs.map((s) => [s, 1]));
   const srcOf = (id: string) => `/api/attachments/${id}`;
   const setup = async () => {
     const me = await user('me');
@@ -212,7 +215,8 @@ describe('본문의 그림 (P22 FR-2510 · FR-2550)', () => {
     const a = await svc.upload(pid, png(), me);
     const out = await svc.image(a.id, me);
     expect(out.row.mime).toBe('image/png');
-    expect(out.data.equals(PNG)).toBe(true);
+    expect(out.size).toBe(PNG.length);
+    expect((await buffer(out.data)).equals(PNG)).toBe(true);
   });
 
   it('**원래 페이지를 볼 수 없는 사람에게는 없는 그림이다** — 다른 페이지에 복사되어 있어도 (쟁점 1)', async () => {
@@ -238,11 +242,10 @@ describe('본문의 그림 (P22 FR-2510 · FR-2550)', () => {
     const { me, pid } = await setup();
     const a = await svc.upload(pid, png(), me);
     const headers: Record<string, string> = {};
-    let body: Buffer | null = null;
-    const res = { setHeader: (k: string, v: string) => void (headers[k] = v), end: (b: Buffer) => void (body = b) };
+    const res = Object.assign(new PassThrough(), { setHeader: (k: string, v: string) => void (headers[k] = v) });
     await new AttachmentsController(svc, {} as never).image(a.id, me as never, res as never);
     expect(headers).toMatchObject({ 'Content-Type': 'image/png', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Content-Disposition': 'inline' });
-    expect(body!.equals(PNG)).toBe(true);
+    expect((await buffer(res)).equals(PNG)).toBe(true);
   });
 
   it('내보내기에 담는 것은 볼 수 있는 그림뿐이다 — 남의 것·그림 아닌 것·없는 것은 빠지고 멈추지 않는다', async () => {
@@ -252,7 +255,7 @@ describe('본문의 그림 (P22 FR-2510 · FR-2550)', () => {
     const mine = await svc.upload(pid, png(), me);
     const pdf = await svc.upload(pid, file(), me);
     const srcs = [hidden.id, pdf.id, '00000000-0000-4000-8000-000000000000', mine.id].map(srcOf);
-    const got = await svc.embed([...srcs, 'https://example.internal/a.png'], me, 1_000_000);
+    const got = await svc.embed(once(...srcs, 'https://example.internal/a.png'), me, 1_000_000);
     expect([...got]).toEqual([[srcOf(mine.id), `data:image/png;base64,${PNG.toString('base64')}`]]);
   });
 
@@ -260,7 +263,24 @@ describe('본문의 그림 (P22 FR-2510 · FR-2550)', () => {
     const { me, pid } = await setup();
     const big = await svc.upload(pid, png(Buffer.concat([PNG, Buffer.alloc(1000)])), me);
     const small = await svc.upload(pid, png(), me);
-    expect([...(await svc.embed([srcOf(big.id), srcOf(small.id)], me, 500)).keys()]).toEqual([srcOf(small.id)]);
+    expect([...(await svc.embed(once(srcOf(big.id), srcOf(small.id)), me, 500)).keys()]).toEqual([srcOf(small.id)]);
+  });
+
+  it('**같은 그림을 되풀이하면 횟수만큼 센다** — 한 장으로 상한을 넘기지 못한다', async () => {
+    const { me, pid } = await setup();
+    const a = await svc.upload(pid, png(), me);
+    const max = PNG.length * 3;
+    expect((await svc.embed(new Map([[srcOf(a.id), 3]]), me, max)).size).toBe(1);
+    expect((await svc.embed(new Map([[srcOf(a.id), 4]]), me, max)).size).toBe(0);
+  });
+
+  it('받는 쪽이 끊으면 오류로 남기지 않는다', async () => {
+    const { me, pid } = await setup();
+    const a = await svc.upload(pid, png(Buffer.concat([PNG, Buffer.alloc(500_000)])), me);
+    const res = Object.assign(new PassThrough({ highWaterMark: 1 }), { setHeader: () => undefined });
+    const sending = new AttachmentsController(svc, {} as never).image(a.id, me as never, res as never);
+    setTimeout(() => res.destroy(), 20);
+    await expect(sending).resolves.toBeUndefined();
   });
 });
 

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import * as Y from 'yjs';
-import { COLLAB_LIMITS, imageSrcOf, type AttachmentView, type DocNode, type PageView, type SpaceView } from '@workfluence/shared';
+import { COLLAB_LIMITS, DOCUMENT_SCHEMA_VERSION, imageSrcOf, type AttachmentView, type DocNode, type PageView, type SpaceView } from '@workfluence/shared';
 import { ApiError, api } from '../api';
 import { useAuth } from '../auth';
 import { CollabEditor, type CollabState } from '../components/CollabEditor';
 import { EDIT_SCROLL_MARGIN, Editor } from '../components/Editor';
+import { useConfirm } from '../components/ConfirmDialog';
 import { useBarHeightVar } from '../components/stickyBars';
 import { Breadcrumbs, Loading, Notice, Page, PageHeader, StatusBadge, useDocumentTitle, useReadWide } from '../components/ui';
 import { SideSlot } from '../layout/AppLayout';
@@ -195,8 +196,10 @@ function PageEditorScreen() {
   // 앱 안의 링크(왼쪽 칸의 트리·위 막대)로 떠나는 것은 막지 못한다 — 그것을 막는 `useBlocker`는 데이터 라우터(`createBrowserRouter`)에서만 되고
   // 이 앱은 `BrowserRouter`다(`App.tsx`). 라우터를 바꾸는 것은 모든 경로를 다시 짜는 일이라 이번에 하지 않는다
   const unsaved = collab === false && page !== null && (title !== page.title || bodyEdited);
+  // 그림을 올리는 중이면 실시간 편집에서도 묻는다 — 아직 본문에 들어가지 않아 떠나면 말없이 사라진다 (P22 병합 전 코드 리뷰)
+  const askLeave = unsaved || uploading > 0;
   useEffect(() => {
-    if (!unsaved) return;
+    if (!askLeave) return;
     const ask = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       // Chrome·Edge 119 전은 이 값이 있어야 묻는다
@@ -204,7 +207,12 @@ function PageEditorScreen() {
     };
     window.addEventListener('beforeunload', ask);
     return () => window.removeEventListener('beforeunload', ask);
-  }, [unsaved]);
+  }, [askLeave]);
+  const [confirm, dialog] = useConfirm();
+  const leaveWhileUploading = async () => {
+    const ok = await confirm({ title: '그림을 올리는 중이다', body: '지금 나가면 이 그림은 본문에 들어가지 않는다.', confirmLabel: '나간다' });
+    if (ok) nav(`/pages/${id}`);
+  };
 
   const save = async () => {
     // **실시간 편집에서는 서버가 이미 저장하고 있다.** 여기서 또 PATCH를 보내면
@@ -260,7 +268,7 @@ function PageEditorScreen() {
     setBusy(true);
     setSaveError(null);
     try {
-      await api<PageView>(`/api/pages/${id}`, { method: 'PATCH', json: { title, content: doc, baseVersionNo: page.currentVersionNo } });
+      await api<PageView>(`/api/pages/${id}`, { method: 'PATCH', json: { title, content: doc, baseVersionNo: page.currentVersionNo, editorSchema: DOCUMENT_SCHEMA_VERSION } });
       nav(`/pages/${id}`);
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
@@ -301,9 +309,19 @@ function PageEditorScreen() {
       <SideSlot>
         <SpaceSideNav spaceId={page.spaceId} currentPageId={id} />
       </SideSlot>
+      {dialog}
       <div className="edit-canvas">
         <div ref={editBarRef} className="edit-bar">
-          <Link to={`/pages/${id}`}>← 보기로</Link>
+          <Link
+            to={`/pages/${id}`}
+            onClick={(e) => {
+              if (!uploading) return;
+              e.preventDefault();
+              void leaveWhileUploading();
+            }}
+          >
+            ← 보기로
+          </Link>
           {collab ? (
             <>
               <span className="muted" role="status">

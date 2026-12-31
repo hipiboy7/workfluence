@@ -256,6 +256,13 @@ describe('그림·안내 상자·목차·할 일 (P22 FR-2550)', () => {
     expect(renderDocHtml(doc(h(1, '하나')))).toBe('<h1>하나</h1>');
   });
 
+  it('**목차가 여럿이어도 맨 앞의 하나만 그린다** — 목차 수 × 제목 수로 불어나지 않는다', () => {
+    const many = Array.from({ length: 1000 }, (_, i) => [{ type: 'toc' }, h(1, `제목 ${i}`)]).flat();
+    const out = renderDocHtml(doc(...many));
+    expect(out.match(/<nav /g)).toHaveLength(1);
+    expect(out.length).toBeLessThan(200_000);
+  });
+
   it('제목이 없으면 목차를 그리지 않는다', () => {
     expect(renderDocHtml(doc({ type: 'toc' }, p(t('글'))))).toBe('<p>글</p>');
   });

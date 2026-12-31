@@ -99,6 +99,15 @@ test('그림·안내 상자·목차·할 일 — 동료에게 보이고 저장�
   await expect(body(b).locator('.wf-toc li')).toHaveText(['설치 순서']);
   await expect(a.getByText('연결 끊김')).toHaveCount(0);
 
+  // **새 판을 올리기 전에 열린 화면은 붙지 못한다** — 그 화면의 편집기는 모르는 노드를 모두의 문서에서 지운다 (설계서 H절)
+  const opened = (query: string) =>
+    b.evaluate(
+      (url) => new Promise<boolean>((r) => { const ws = new WebSocket(url); ws.onopen = () => (ws.close(), r(true)); ws.onerror = () => r(false); }),
+      `${b.url().replace(/^http/, 'ws').replace(/\/pages\/.*$/, '')}/api/ws/pages/${id}${query}`,
+    );
+  expect(await opened('')).toBe(false);
+  expect(await opened('?schema=3')).toBe(true);
+
   // 보기 — 체크는 눌리지 않고 그림은 보이고 첨부에 있다
   await save(a);
   await expect.poll(() => natural(a)).toBe(1);

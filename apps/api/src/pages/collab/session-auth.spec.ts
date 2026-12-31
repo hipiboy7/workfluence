@@ -1,6 +1,6 @@
 import { sign } from 'cookie-signature';
 import { describe, expect, it } from 'vitest';
-import { SESSION_COOKIE, readClientIp, readPageId, readSessionId } from './session-auth';
+import { SESSION_COOKIE, readClientIp, readEditorSchema, readPageId, readSessionId } from './session-auth';
 
 const SECRET = 'test-secret-that-is-long-enough-000000';
 const signed = (sid: string, secret = SECRET) => `${SESSION_COOKIE}=s%3A${encodeURIComponent(sign(sid, secret)).replace(/^s%3A/, '')}`;
@@ -35,6 +35,13 @@ describe('readSessionId (FR-703)', () => {
     expect(readSessionId(`${SESSION_COOKIE}=s%3Agarbage`, SECRET)).toBeNull();
   });
   void signed;
+});
+
+describe('readEditorSchema — 화면이 아는 문서 판 (P22 H절)', () => {
+  it('질의에서 읽고, 없거나 이상하면 옛 화면(1)이다', () => {
+    expect(readEditorSchema('/api/ws/pages/x?schema=3')).toBe(3);
+    for (const old of [undefined, '/api/ws/pages/x', '/api/ws/pages/x?schema=', '/api/ws/pages/x?schema=abc', '/api/ws/pages/x?schema=-1', '/api/ws/pages/x?schema=1e9']) expect(readEditorSchema(old)).toBe(1);
+  });
 });
 
 describe('readPageId', () => {

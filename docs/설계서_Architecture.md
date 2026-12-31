@@ -4,7 +4,7 @@
 - 규칙: [`CLAUDE.md`](../CLAUDE.md) — 어떤 규칙으로
 - 요청 기록: [`docs/prompts/`](prompts) 아래 사용자 요청 원문 (`CLAUDE.md` 11절)
 - 작성일: 2026-09-16 / 작성 LLM: Claude Opus 5
-- 상태: **Phase 20까지 구현 완료** (2026-09-30). Phase 21(채팅, F-016과 보완 F-017~F-024)은 `impl-phase21`에서 끝냈고 병합하지 않았다(병합은 원작자가 정한다, 2026-10-16). Phase별 상세는 `P{N}_설계서_*.md`에 있다
+- 상태: **Phase 21까지 구현 완료** (2026-12-31). Phase 21(채팅, F-016과 보완 F-017~F-024)은 2026-12-31에 `main`에 병합했다. Phase 22(본문의 그림·안내 상자·목차·할 일, F-027)는 `impl-phase22`에 있다. Phase별 상세는 `P{N}_설계서_*.md`에 있다
 
 ## 0. 범위 문서와의 경계
 
@@ -328,6 +328,7 @@ shared  ←  api(config → db → common → 기능 모듈)
 | 19 | 비밀번호를 잊었을 때 두 길·서식 단추 줄(F-011·F-013) — 두 길의 조건을 표시 이름+email로, 메일 재설정 링크(`auth/recovery.service.ts` · `domain/reset-link.ts` — 32바이트 값의 해시만·30분·한 번·5분에 한 통, 받는 계정은 공유 `canResetPasswordByMail`, 쓰기는 로그인 줄 안에서 세션·링크를 지운다), email 확인 요청(`email.confirm.request` — 받는 사람은 root), 운영 설정 `passwordResetMail`, 표 `password_reset_tokens`(`0013_recovery`). 편집기와 댓글 칸의 서식 단추 줄(`formatActions.ts` — 허용 목록·편집기 스키마는 그대로). 새 `WF_` 키·의존성 없음 |
 | 20 | RHEL 9에 반입(F-014) — 들고 갈 것의 목록(설치및실행가이드 0.1절 — 반입 묶음, 서버에 Docker가 없으면 Docker 묶음), Docker 묶음(`pnpm release:docker` — `scripts/docker-bundle.ts`, 빌드 서버에 깔린 판의 RPM·`PACKAGES.txt`·Docker 공개키·지문. 판정은 공유 `release.ts`의 `DOCKER_BUNDLE_RPMS`·`dockerKeyProblem`·`rpmSignatureProblems`·`formatPackages`), RHEL 9 준비(설치및실행가이드 0.3·0.4절 — 서명은 임시 RPM DB로 판정하고 dnf도 보게 한다·부딪히는 패키지·망 대역·SELinux를 끄지 않는다·firewalld는 Docker가 연 포트를 거르지 않는다). 앱의 동작·구성·설정 키·의존성 변경 없음 |
 | 21 | 채팅과 headless 접속(F-016) — `chat/` 모듈(방·메시지·읽음·사람 찾기 `ChatService`, 사건을 연결로 알리는 `ChatHub`, 한 서버에 편집 게이트웨이와 **경로로 나눠 붙는** WebSocket `ChatGateway`: 화면은 세션 쿠키+같은 출처, headless는 `Authorization: Bearer`), 표 넷(`0015_chat` — 안내 줄 `0016_chat_notices`, 나간 사람 조회 인덱스 `0017_chat_leave_idx`), 방 정보의 `pastMembers`·`members[].username`(F-021·F-022), 환경변수 7개(`WF_CHAT_*`), 로그 event `chat.*` 9개, 공유 계약 `chat.ts`, `RevocationBus.revokeToken`(토큰 하나의 폐기를 그 토큰의 연결에), 공개 API 명세에 채팅 REST 9개와 실시간 연결 규칙, 화면 `ChatPage`(연결 상태 기계 `chatLink.ts`·상태 계산 `chatState.ts`) |
+| 22 | 본문의 그림·안내 상자·목차·할 일(F-027) — 문서 스키마 3(허용 목록에 `image`·`callout`·`toc`·`taskList`·`taskItem`, 필수 속성 `REQUIRED_ATTRS`, 빈 문서 판정 `isBlankDocument`), 그림 보기 `GET /api/attachments/:id/image`(첨부가 달린 페이지의 읽기 권한을 판정하고 다운로드로 감사하지 않는다), 내보내기가 그림을 파일 안에 담는다(합계 `EXPORT_LIMITS`), 편집기 노드 `richNodes.ts`·올리기 `imageUpload.ts`. 표·새 `WF_` 키 없음 |
 
 ## 11. 확장점 — 기능 하나를 더하려면 어디를 만지나
 

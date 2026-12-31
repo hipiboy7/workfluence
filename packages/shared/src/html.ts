@@ -92,6 +92,7 @@ type RenderContext = RenderOptions & {
   toc: readonly DocHeading[] | null;
   /** 지금까지 그린 목차 제목의 수 — `headingsOf`와 같은 차례로 세어 자리 이름이 맞는다 */
   headingNo: number;
+  tocDrawn: boolean;
 };
 
 /** 담을 수 있는 그림 — 앱이 만든 값이지만 이 파일은 앱 밖에서 열리므로 한 번 더 본다 */
@@ -104,8 +105,10 @@ function renderImage(node: DocNode, ctx: RenderContext): string {
   return `<p class="wf-missing">[그림을 담지 못했다${alt ? `: ${escapeHtml(alt)}` : ''}]</p>`;
 }
 
+/** 맨 앞의 목차 하나만 그린다 — 목차마다 그리면 목차 수 × 제목 수로 불어나 작은 문서가 서버 메모리를 다 쓴다 (P22 A.1-9) */
 function renderToc(ctx: RenderContext): string {
-  if (!ctx.toc?.length) return '';
+  if (!ctx.toc?.length || ctx.tocDrawn) return '';
+  ctx.tocDrawn = true;
   const items = ctx.toc.map((h) => `<li class="wf-l${h.level}"><a href="#wf-h-${h.index}">${escapeHtml(h.text)}</a></li>`).join('');
   return `<nav class="wf-toc"><ul>${items}</ul></nav>`;
 }
@@ -142,7 +145,7 @@ function renderNode(node: DocNode, ctx: RenderContext): string {
 
 /** 문서 본문만. 감싸는 것 없이 블록들만 그린다 */
 export function renderDocHtml(doc: DocNode, opts: RenderOptions = {}): string {
-  const ctx: RenderContext = { ...opts, toc: hasToc(doc) ? headingsOf(doc) : null, headingNo: 0 };
+  const ctx: RenderContext = { ...opts, toc: hasToc(doc) ? headingsOf(doc) : null, headingNo: 0, tocDrawn: false };
   return (doc.content ?? []).map((n) => renderNode(n, ctx)).join('');
 }
 

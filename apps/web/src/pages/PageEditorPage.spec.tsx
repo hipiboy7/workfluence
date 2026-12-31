@@ -249,6 +249,11 @@ describe('PageEditorPage — 편집 화면의 모양 (P17 J.6 · FR-1860)', () =
     const saveButton = screen.getByRole('button', { name: '저장' }) as HTMLButtonElement;
     fireEvent.change(screen.getByLabelText('본문에 넣을 그림 파일'), { target: { files: [new File(['x'], '구성도.png', { type: 'image/png' })] } });
     await waitFor(() => expect(saveButton.disabled).toBe(true));
+    // 올리는 중에 떠나면 그 그림이 말없이 사라진다 — 묻는다
+    expect(leaving()).toBe(true);
+    fireEvent.click(screen.getByRole('link', { name: '← 보기로' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '그림을 올리는 중이다' })).getByRole('button', { name: '그만두기' }));
+    expect(screen.queryByText('보기 화면')).toBeNull();
     await act(async () => uploaded());
     await waitFor(() => expect(saveButton.disabled).toBe(false));
     expect(box.querySelector('img')?.getAttribute('src')).toBe(`/api/attachments/${ATTACHMENT}/image`);

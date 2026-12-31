@@ -36,7 +36,7 @@ describe('넣을 자리', () => {
     at(e, 2);
     await insertImages(e, [png('가.png'), png('나.png')], up);
     expect(shape(e)).toEqual(['첫 줄', [src(1), '가'], [src(2), '나'], '둘째 줄']);
-    expect(uploadState(e.state)).toEqual({ jobs: [], error: null });
+    expect(uploadState(e.state)).toMatchObject({ jobs: [], error: null });
     expect(validateDocument(json(e))).toEqual({ ok: true });
   });
 
@@ -71,23 +71,93 @@ describe('넣을 자리', () => {
     expect(shape(e)).toEqual(['길게 늘어난 앞', '여기', [src(1), '화면'], '뒤']);
   });
 
-  it('남의 변경이 문서를 통째로 갈아 끼워 자리를 잃으면 지금 커서 자리다', async () => {
-    let done!: (s: string) => void;
-    const up = () => new Promise<string>((r) => (done = r));
-    const e = open([p('앞'), p('뒤')], up);
-    at(e, 1);
-    const job = insertImages(e, [png()], up);
-    const { doc } = e.state;
-    e.view.dispatch(e.state.tr.replaceWith(0, doc.content.size, doc.content));
-    expect(uploadState(e.state).jobs[0].pos).toBeNull();
-    at(e, 5);
-    done(src(1));
-    await job;
-    expect(shape(e).slice(0, 3)).toEqual(['앞', '뒤', [src(1), '화면']]);
-  });
-});
+  /** 실시간 편집에서 남의 변경이 오는 모양 — y-tiptap은 한 글자만 바뀌어도 문서 전체를 갈아 끼운다 */
+  const remote = (e: Editor, content: JSONContent[]) => {
+    const { tr, schema, selection } = e.state;
+    const from = selection.from;
+    tr.replaceWith(0, tr.doc.content.size, content.map((c) => schema.nodeFromJSON(c)));
+    e.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, Math.min(from, tr.doc.content.size - 1))));
+  };
+  /** 부를 때마다 멈춰 있다가 시험이 하나씩 끝낸다 */
+  const held = () => {
+    const wait: ((s: string) => void)[] = [];
+    let n = 0;
+    return { up: () => new Promise<string>((r) => wait.push(r)), next: async () => (await vi.waitFor(() => expect(wait).not.toHaveLength(0)), wait.shift()!(src(++n)), await new Promise((r) => setTimeout(r))) };
+  };
 
-describe('문서의 끝', () => {
+  it('**장마다 동료가 글을 쳐도(문서가 통째로 갈려도)** 고른 차례대로 그 줄 아래에 들어간다', async () => {
+    const { up, next } = held();
+    const e = open([p('앞'), p('여기'), p('뒤')], up);
+    at(e, 5);
+    const job = insertImages(e, [png('가.png'), png('나.png'), png('다.png')], up);
+    at(e, 9); // 커서는 다른 곳으로 갔다
+    for (let i = 0; i < 3; i++) {
+      const now = json(e).content as JSONContent[];
+      remote(e, [p(`앞${'!'.repeat(i + 1)}`), ...now.slice(1)]);
+      await next();
+    }
+    await job;
+    expect(shape(e)).toEqual(['앞!!!', '여기', [src(1), '가'], [src(2), '나'], [src(3), '다'], '뒤']);
+  });
+
+  it('올리는 동안 **내가 그 줄의 글을 지워도** 자리를 잃지 않는다', async () => {
+    const { up, next } = held();
+    const e = open([p('앞'), p('여기'), p('뒤')], up);
+    at(e, 6);
+    const job = insertImages(e, [png()], up);
+    e.view.dispatch(e.state.tr.delete(5, 6));
+    at(e, 1);
+    await next();
+    await job;
+    expect(shape(e)).toEqual(['앞', '여', [src(1), '화면'], '뒤']);
+  });
+
+  it('자리가 있던 줄을 누가 통째로 지우면 그 자리에 온 줄 아래에 들어간다 — 커서를 따라가지 않는다', async () => {
+    const { up, next } = held();
+    const e = open([p('앞'), p('여기'), p('뒤'), p('끝')], up);
+    at(e, 5);
+    const job = insertImages(e, [png()], up);
+    at(e, 1);
+    remote(e, [p('앞'), p('뒤'), p('끝')]);
+    await next();
+    await job;
+    expect(shape(e)).toEqual(['앞', '뒤', [src(1), '화면'], '끝']);
+  });
+
+  it('**같은 자리에서 잇달아 붙이면 붙인 차례대로다** — 앞 장이 끝난 뒤에도, 겹쳐 올려도', async () => {
+    const up = uploader();
+    const e = open([p('제목 줄'), p('뒤')], up);
+    at(e, 3);
+    await insertImages(e, [png('가.png')], up);
+    await insertImages(e, [png('나.png')], up);
+    expect(shape(e)).toEqual(['제목 줄', [src(1), '가'], [src(2), '나'], '뒤']);
+    // 커서를 옮긴 뒤에는 새 커서 자리다
+    at(e, e.state.doc.content.size - 1);
+    await insertImages(e, [png('다.png')], up);
+    expect(shape(e).slice(0, 5)).toEqual(['제목 줄', [src(1), '가'], [src(2), '나'], '뒤', [src(3), '다']]);
+
+    for (const empty of [false, true]) {
+      const { up: slow, next } = held();
+      const o = open([p('앞'), p(empty ? undefined : '여기'), p('뒤')], slow);
+      at(o, 4);
+      const jobs = [insertImages(o, [png('가.png')], slow), insertImages(o, [png('나.png')], slow)];
+      at(o, 1);
+      await next();
+      await next();
+      await Promise.all(jobs);
+      expect(shape(o)).toEqual(['앞', ...(empty ? [] : ['여기']), [src(1), '가'], [src(2), '나'], '뒤']);
+    }
+  });
+
+  it('빈 줄에서 잇달아 붙여도 다음 글 아래로 내려가지 않는다', async () => {
+    const up = uploader();
+    const e = open([p('앞'), p(), p('뒤')], up);
+    at(e, 4);
+    await insertImages(e, [png('가.png')], up);
+    await insertImages(e, [png('나.png')], up);
+    expect(shape(e)).toEqual(['앞', [src(1), '가'], [src(2), '나'], '뒤']);
+  });
+
   it('**빈 문서에 넣고 이어 쓴 글이 넣은 것을 갈아 치우지 않는다** — 뒤에 빈 줄이 있고 커서가 거기 있다', async () => {
     const up = uploader();
     const e = open([p()], up);
@@ -114,6 +184,14 @@ describe('실패와 그림이 아닌 것', () => {
     await insertImages(e, [png('큰.png'), png('작은.png')], up);
     expect(shape(e)).toContainEqual([src(1), '작은']);
     expect(uploadState(e.state).error).toBe('그림을 넣지 못했다 — 큰.png: 파일이 너무 크다');
+  });
+
+  it('그림과 다른 파일을 함께 주면 그림은 넣고 **나머지를 말없이 버리지 않는다**', async () => {
+    const up = uploader();
+    const e = open([p('글')], up);
+    await insertImages(e, [png(), new File(['x'], '보고서.pdf', { type: 'application/pdf' })], up);
+    expect(shape(e)[1]).toEqual([src(1), '화면']);
+    expect(uploadState(e.state).error).toContain('보고서.pdf');
   });
 
   it('그림이 아닌 파일은 올리지 않고 어디로 올리는지 말한다', async () => {

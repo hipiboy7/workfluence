@@ -3,6 +3,7 @@ import { EXPORT_LIMITS, type CreatePageDto, type FlushCollabDto, type MovePageDt
 import { AttachmentsService } from '../attachments/attachments.service';
 import { AuditService } from '../audit/audit.service';
 import type { SessionUser } from '../auth/auth.guard';
+import { ConcurrencyGate } from '../auth/domain/concurrency-gate';
 import type { RequestMeta } from '../common/request-meta';
 import { DB, type Db } from '../db/db.module';
 import { MentionMailService } from '../mail/mention-mail.service';
@@ -17,6 +18,8 @@ import { PagesService } from './pages.service';
  */
 @Injectable()
 export class PageUseCases {
+  private readonly exporting = new ConcurrencyGate(EXPORT_LIMITS.concurrent);
+
   constructor(
     private readonly pages: PagesService,
     private readonly audit: AuditService,
@@ -136,7 +139,8 @@ export class PageUseCases {
    */
   async exportHtml(id: string, versionNo: number | undefined, me: SessionUser, meta: RequestMeta): Promise<{ filename: string; html: string; versionNo: number }> {
     // 본문의 그림은 파일 안에 담는다 — **내보내는 사람이 볼 수 있는 것만** (P22 FR-2550)
-    const out = await this.pages.exportHtml(id, me, versionNo, (srcs) => this.attachments.embed(srcs, me, EXPORT_LIMITS.maxImageBytes));
+    // 파일 하나가 그림 합계의 몇 배를 메모리에 쓴다 — 여럿이 함께 눌러도 몇 개씩만 만든다 (병합 전 보안 검토)
+    const out = await this.exporting.run(() => this.pages.exportHtml(id, me, versionNo, (srcs) => this.attachments.embed(srcs, me, EXPORT_LIMITS.maxImageBytes)));
     await this.audit.record({ action: 'page.export', actorId: me.id, targetType: 'page', targetId: id, detail: { versionNo: out.versionNo, images: out.images }, ip: meta.ip });
     return out;
   }

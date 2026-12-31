@@ -237,6 +237,8 @@ export const updatePageDto = z.object({
   title: z.string().trim().min(1).max(300),
   content: documentSchema,
   baseVersionNo: z.number().int().positive(),
+  /** 고친 화면이 아는 문서 판(`DOCUMENT_SCHEMA_VERSION`). 없으면 이 값을 보내기 전의 옛 화면이다 — 새 노드가 든 페이지는 받지 않는다 (P22 H절) */
+  editorSchema: z.number().int().positive().optional(),
 });
 export type UpdatePageDto = z.infer<typeof updatePageDto>;
 

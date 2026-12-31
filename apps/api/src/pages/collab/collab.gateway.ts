@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
-import { COLLAB_CLOSE_REFUSED, COLLAB_LIMITS, COLLAB_MSG, type CollabStatus, type DocNode, type Principal } from '@workfluence/shared';
+import { COLLAB_CLOSE_REFUSED, COLLAB_LIMITS, COLLAB_MSG, DOCUMENT_SCHEMA_VERSION, type CollabStatus, type DocNode, type Principal } from '@workfluence/shared';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
@@ -39,7 +39,7 @@ import { screenIsAhead } from '../domain/received';
 import { cloneDoc, inspectUpdate, type GateRule } from '../domain/gate';
 import { MAX_PRESENCE_BINDS, readPresence, screenPresence, unwrittenBindsLeft, writePresence } from '../domain/presence';
 import { readChatWsPath } from '../../chat/domain/ws-path';
-import { readClientIp, readPageId, readSessionId } from './session-auth';
+import { readClientIp, readEditorSchema, readPageId, readSessionId } from './session-auth';
 import { logLine } from '../../common/log-line';
 
 /**
@@ -318,6 +318,9 @@ export class CollabGateway implements OnModuleInit, OnModuleDestroy {
       // **쓰기 권한이다.** 읽기만 되는 사람은 실시간 편집에 들어오지 못한다 (FR-703)
       const ctx = await this.spaces.context(page.spaceId, principal);
       if (!ctx.access.canWrite) return deny();
+      // **옛 화면은 붙이지 않는다** (P22 H절) — 배포 전에 연 화면의 편집기는 모르는 노드를 문서에서 지우고, 그 삭제가 모두에게 간다. 그 화면은
+      // "연결이 끊겼다 — 복사한 뒤 새로고침한다"를 보인다
+      if (readEditorSchema(req.url) < DOCUMENT_SCHEMA_VERSION) return deny();
 
       room = await this.room(pageId, page.currentVersionNo);
       // **방이 지워지지 않게 표를 걸어 둔다.** `handleUpgrade`의 콜백은 한 틱 뒤에 오는데,

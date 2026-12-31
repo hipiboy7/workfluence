@@ -1,6 +1,8 @@
 import { Node, mergeAttributes, type AnyExtension, type Editor } from '@tiptap/core';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
 import type { Node as PMNode } from '@tiptap/pm/model';
+import { Plugin } from '@tiptap/pm/state';
+import type { EditorView } from '@tiptap/pm/view';
 import { CALLOUT_LABELS, IMAGE_LIMITS, attachmentIdOf, imageSrcOf, inToc, isCalloutKind, type CalloutKind } from '@workfluence/shared';
 
 /**
@@ -11,6 +13,7 @@ import { CALLOUT_LABELS, IMAGE_LIMITS, attachmentIdOf, imageSrcOf, inToc, isCall
 export const IMAGE_MISSING = '그림을 볼 수 없다';
 export const TOC_TITLE = '목차';
 export const TOC_EMPTY = '목차에 실을 제목(1~3단계)이 없다';
+export const TOC_SPARE = '목차는 문서 맨 앞의 것 하나만 보인다';
 
 /** 그림 설명 — 한 줄로 펴고 상한까지 자른다. 비면 `null`(없음). 넘치면 서버가 받지 않는다(FR-2501) */
 export function cleanAlt(raw: string | null | undefined): string | null {
@@ -150,6 +153,77 @@ export function tocEntries(doc: PMNode): TocEntry[] {
   return out;
 }
 
+type TocState = { at: number | null; entries: TocEntry[] };
+
+/** 맨 앞 목차의 자리와 실을 제목들. 목차가 없으면 제목을 찾지 않는다 */
+function tocState(doc: PMNode): TocState {
+  let at: number | null = null;
+  doc.descendants((n, pos) => {
+    if (at === null && n.type.name === 'toc') at = pos;
+    return at === null && !n.isTextblock;
+  });
+  return { at, entries: at === null ? [] : tocEntries(doc) };
+}
+
+const line = (className: string, text: string): HTMLElement => {
+  const p = document.createElement('p');
+  p.className = className;
+  p.textContent = text;
+  return p;
+};
+const drawSpare = (dom: HTMLElement) => dom.replaceChildren(line('wf-toc-title', TOC_TITLE), line('wf-toc-empty', TOC_SPARE));
+
+function drawToc(dom: HTMLElement, entries: readonly TocEntry[], view: EditorView) {
+  const title = line('wf-toc-title', TOC_TITLE);
+  if (!entries.length) return dom.replaceChildren(title, line('wf-toc-empty', TOC_EMPTY));
+  const list = document.createElement('ol');
+  entries.forEach((entry, i) => {
+    const li = document.createElement('li');
+    li.dataset.level = String(entry.level);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = entry.text;
+    // 자리는 누를 때 다시 찾는다 — 그린 뒤에 앞의 글이 늘었을 수 있다
+    b.addEventListener('click', () => {
+      const at = tocEntries(view.state.doc)[i];
+      const el = at && view.nodeDOM(at.pos);
+      if (el instanceof HTMLElement) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    li.append(b);
+    list.append(li);
+  });
+  dom.replaceChildren(title, list);
+}
+
+/**
+ * **맨 앞의 목차 하나만 그린다** (A.1-9). 목차마다 제목을 다 그리면 목차 수 × 제목 수로 불어나, 수천 개를 넣은 문서 하나가 여는 사람의 브라우저를 멈춘다(병합 전
+ * 보안 검토). 그래서 목차 노드가 저마다 듣지 않고 편집기에 하나인 이 플러그인이 문서를 한 번 읽는다
+ */
+const followHeadings = () =>
+  new Plugin({
+    view: (view) => {
+      let shown: HTMLElement | null = null;
+      let drawn = '';
+      const sync = () => {
+        const { at, entries } = tocState(view.state.doc);
+        const found = at === null ? null : view.nodeDOM(at);
+        const dom = found instanceof HTMLElement ? found : null;
+        const key = JSON.stringify(entries.map((e) => [e.level, e.text]));
+        if (dom === shown && key === drawn) return; // 글을 칠 때마다 다시 그리지 않는다
+        if (shown && shown !== dom) drawSpare(shown);
+        shown = dom;
+        drawn = key;
+        if (dom) drawToc(dom, entries, view);
+      };
+      sync();
+      return {
+        update: (_, prev) => {
+          if (prev.doc !== view.state.doc || (shown && !view.dom.contains(shown))) sync();
+        },
+      };
+    },
+  });
+
 /** 목차 (FR-2530) — 본문에는 "여기에 목차"만 담고, 화면이 제목을 읽어 그린다. 제목이 바뀌면 곧바로 따라간다 */
 export const Toc = Node.create({
   name: 'toc',
@@ -162,56 +236,20 @@ export const Toc = Node.create({
   renderHTML({ HTMLAttributes }) {
     return ['div', mergeAttributes({ 'data-toc': '' }, HTMLAttributes)];
   },
+  addProseMirrorPlugins() {
+    return [followHeadings()];
+  },
 
   addNodeView() {
-    return ({ editor, view }) => {
+    return () => {
       const dom = document.createElement('nav');
       dom.className = 'wf-toc';
       dom.setAttribute('aria-label', '본문 목차');
-      let drawn = '';
-      const draw = (doc: PMNode) => {
-        const entries = tocEntries(doc);
-        const key = JSON.stringify(entries.map((e) => [e.level, e.text]));
-        if (key === drawn) return; // 글을 칠 때마다 다시 그리지 않는다
-        drawn = key;
-        const title = document.createElement('p');
-        title.className = 'wf-toc-title';
-        title.textContent = TOC_TITLE;
-        if (!entries.length) {
-          const empty = document.createElement('p');
-          empty.className = 'wf-toc-empty';
-          empty.textContent = TOC_EMPTY;
-          dom.replaceChildren(title, empty);
-          return;
-        }
-        const list = document.createElement('ol');
-        entries.forEach((entry, i) => {
-          const li = document.createElement('li');
-          li.dataset.level = String(entry.level);
-          const b = document.createElement('button');
-          b.type = 'button';
-          b.textContent = entry.text;
-          // 자리는 누를 때 다시 찾는다 — 그린 뒤에 앞의 글이 늘었을 수 있다
-          b.addEventListener('click', () => {
-            const at = tocEntries(view.state.doc)[i];
-            const el = at && view.nodeDOM(at.pos);
-            if (el instanceof HTMLElement) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          });
-          li.append(b);
-          list.append(li);
-        });
-        dom.replaceChildren(title, list);
-      };
-      draw(view.state.doc);
-      const follow = ({ transaction }: { transaction: { docChanged: boolean; doc: PMNode } }) => {
-        if (transaction.docChanged) draw(transaction.doc);
-      };
-      editor.on('transaction', follow);
+      drawSpare(dom); // 맨 앞의 것이면 `followHeadings`가 곧바로 제목을 그린다
       return {
         dom,
         // 항목을 누르는 것은 목차의 일이다 — 편집기가 받으면 노드를 고르느라 누름이 사라진다. 그 밖의 자리를 누르면 목차를 고른다(지울 수 있게)
         stopEvent: (e) => e.target instanceof HTMLElement && e.target.closest('button') !== null,
-        destroy: () => editor.off('transaction', follow),
       };
     };
   },

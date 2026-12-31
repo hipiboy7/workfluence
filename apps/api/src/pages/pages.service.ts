@@ -2,10 +2,12 @@ import { BadRequestException, ConflictException, Inject, Injectable, NotFoundExc
 import {
   PAGE_POSITION_GAP,
   PAGE_TREE_MAX_DEPTH,
+  STALE_EDITOR,
   diffDocs,
   extractText,
   imageSources,
   renderExportDocument,
+  schemaVersionNeeded,
   stampSchemaVersion,
   type CreatePageDto,
   type DocNode,
@@ -218,6 +220,8 @@ export class PagesService {
     const previous = await tx.query.pageVersions.findFirst({
       where: and(eq(pageVersions.pageId, id), eq(pageVersions.versionNo, locked.currentVersionNo)),
     });
+    // **새 노드를 모르는 화면의 저장은 받지 않는다** (P22 H절) — 그 화면의 편집기는 모르는 노드를 만나면 본문을 통째로 비우고, 기준 버전은 맞아 그대로 저장된다
+    if (previous && (dto.editorSchema ?? 1) < schemaVersionNeeded(previous.contentJson as DocNode)) throw new BadRequestException(STALE_EDITOR);
     const page = await this.appendVersion(tx, locked, dto.title, content, principal.id);
     // 본문의 멘션도 알림을 만든다 (FR-500 — 설계서는 "댓글·페이지 본문 둘 다"다).
     // 자체 점검 1이 여기 호출부가 빠진 것을 잡았다 — 오류 없이 조용히 아무 일도 안 했다.
@@ -331,7 +335,7 @@ export class PagesService {
     principal: Principal,
     versionNo?: number,
     /** 본문의 그림 주소들 → 파일에 담을 data URI (P22 FR-2550). 첨부를 읽는 것은 이 서비스의 일이 아니다 — 유스케이스가 준다 */
-    embed: (srcs: readonly string[]) => Promise<ReadonlyMap<string, string>> = async () => new Map(),
+    embed: (srcs: ReadonlyMap<string, number>) => Promise<ReadonlyMap<string, string>> = async () => new Map(),
   ): Promise<{ filename: string; html: string; versionNo: number; images: number }> {
     const page = await this.get(id, principal);
     const target = versionNo === undefined ? null : await this.version(id, versionNo, principal);

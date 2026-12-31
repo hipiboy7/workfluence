@@ -1,4 +1,4 @@
-import { DOCUMENT_SCHEMA_VERSION, EXPORT_LIMITS, type DocNode } from '@workfluence/shared';
+import { DOCUMENT_SCHEMA_VERSION, STALE_EDITOR, EXPORT_LIMITS, type DocNode } from '@workfluence/shared';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuditService } from '../audit/audit.service';
@@ -192,6 +192,21 @@ describe('HTML 내보내기', () => {
   });
 });
 
+describe('새 노드를 모르는 화면의 저장 (P22 H절)', () => {
+  it('**새 노드가 든 페이지는 받지 않는다** — 그 화면은 본문을 비운 채 보낸다. 새 노드가 없으면 받고, 아는 화면도 받는다', async () => {
+    const { owner, spaceId } = await setup();
+    const blank = { type: 'doc', content: [{ type: 'paragraph' }] } as DocNode;
+    const rich = { type: 'doc', content: [{ type: 'toc' }] } as DocNode;
+    const p = await uc.create({ spaceId, parentId: null, title: '옛 화면', content: blank }, owner, META);
+    const old = await uc.update(p.id, { title: '옛 화면', content: blank, baseVersionNo: 1 }, owner, META);
+    expect(old.currentVersionNo).toBe(2);
+    await uc.update(p.id, { title: '옛 화면', content: rich, baseVersionNo: 2, editorSchema: DOCUMENT_SCHEMA_VERSION }, owner, META);
+    await expect(uc.update(p.id, { title: '옛 화면', content: blank, baseVersionNo: 3 }, owner, META)).rejects.toMatchObject({ status: 400, message: STALE_EDITOR });
+    const next = await uc.update(p.id, { title: '옛 화면', content: blank, baseVersionNo: 3, editorSchema: DOCUMENT_SCHEMA_VERSION }, owner, META);
+    expect(next.currentVersionNo).toBe(4);
+  });
+});
+
 describe('HTML 내보내기의 그림 (P22 FR-2550)', () => {
   const A = '/api/attachments/11111111-1111-4111-8111-111111111111';
   const B = '/api/attachments/22222222-2222-4222-8222-222222222222';
@@ -209,10 +224,29 @@ describe('HTML 내보내기의 그림 (P22 FR-2550)', () => {
     const p = await uc.create({ spaceId, parentId: null, title: '그림', content: withImages }, owner, META);
     embed.mockResolvedValueOnce(new Map([[A, 'data:image/png;base64,AAAA']]));
     const out = await uc.exportHtml(p.id, undefined, owner, META);
-    expect(embed).toHaveBeenCalledWith([A, B], owner, EXPORT_LIMITS.maxImageBytes);
+    expect(embed).toHaveBeenCalledWith(new Map([[A, 1], [B, 1]]), owner, EXPORT_LIMITS.maxImageBytes);
     expect(out.html).toContain('src="data:image/png;base64,AAAA"');
     expect(out.html).toContain('[그림을 담지 못했다: 남의 그림]');
     expect(out.html).not.toContain('/api/attachments/');
     expect((await rows('page.export'))[0]).toMatchObject({ detail: { versionNo: 1, images: 1 } });
+  });
+
+  it('**여럿이 함께 눌러도 몇 개씩만 만든다** — 파일 하나가 그림 합계의 몇 배를 메모리에 쓴다', async () => {
+    const { owner, spaceId } = await setup();
+    const p = await uc.create({ spaceId, parentId: null, title: '그림', content: withImages }, owner, META);
+    let now = 0;
+    let peak = 0;
+    embed.mockImplementation(async () => {
+      peak = Math.max(peak, ++now);
+      await new Promise((r) => setTimeout(r, 20));
+      now--;
+      return new Map();
+    });
+    try {
+      await Promise.all(Array.from({ length: 6 }, () => uc.exportHtml(p.id, undefined, owner, META)));
+    } finally {
+      embed.mockImplementation(async () => new Map());
+    }
+    expect(peak).toBe(EXPORT_LIMITS.concurrent);
   });
 });

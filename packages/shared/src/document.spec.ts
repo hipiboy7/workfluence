@@ -20,6 +20,8 @@ import {
   extractText,
   markProblems,
   nodeAttrProblems,
+  schemaVersionNeeded,
+  stampSchemaVersion,
   validateDocument,
   type DocNode,
 } from './document';
@@ -564,9 +566,14 @@ describe('그림·안내 상자·목차·할 일 (P22 FR-2500~2503)', () => {
     ]);
   });
 
-  it('`imageSources` — 문서의 그림 주소를 겹치지 않게, 어긋난 것은 빼고', () => {
+  it('`schemaVersionNeeded` — 적힌 판이 아니라 쓰인 노드로 본다. 새 노드가 없으면 옛 화면도 고칠 수 있다', () => {
+    expect(schemaVersionNeeded(stampSchemaVersion(doc(para(text('글')))))).toBe(1);
+    expect(schemaVersionNeeded(doc({ type: 'blockquote', content: [{ type: 'toc' }] }))).toBe(3);
+  });
+
+  it('`imageSources` — 문서의 그림 주소와 나오는 횟수, 어긋난 것은 빼고', () => {
     const other = `/api/attachments/${ID.replace('0b', '1c')}`;
-    expect(imageSources(docOf(image({ src: SRC }), { type: 'blockquote', content: [image({ src: other }), image({ src: SRC }), image({ src: 'https://evil.example' }), image({})] }))).toEqual([SRC, other]);
+    expect([...imageSources(docOf(image({ src: SRC }), { type: 'blockquote', content: [image({ src: other }), image({ src: SRC }), image({ src: 'https://evil.example' }), image({})] }))]).toEqual([[SRC, 2], [other, 1]]);
     expect(attachmentIdOf(SRC)).toBe(ID);
     expect(attachmentIdOf('https://evil.example')).toBeNull();
   });

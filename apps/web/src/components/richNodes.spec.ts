@@ -5,7 +5,7 @@ import { IMAGE_LIMITS, validateDocument, type DocNode } from '@workfluence/share
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { editorExtensions } from './extensions';
 import { FORMAT_ACTIONS, selectedImage, setImageAlt } from './formatActions';
-import { IMAGE_MISSING, TOC_EMPTY, calloutAt, cleanAlt, wikiImageSrc } from './richNodes';
+import { IMAGE_MISSING, TOC_EMPTY, TOC_SPARE, calloutAt, cleanAlt, wikiImageSrc } from './richNodes';
 
 /** 본문의 새 노드 넷 (P22_설계서_RichBody FR-2512~2540). 편집기를 직접 만들어 그려진 것과 문서를 본다 */
 const ID = '11111111-1111-4111-8111-111111111111';
@@ -143,6 +143,24 @@ describe('목차 (FR-2530)', () => {
     e.commands.setContent({ type: 'doc', content: [{ type: 'toc' }, p('글')] });
     expect(e.view.dom.querySelector('.wf-toc')!.textContent).toContain(TOC_EMPTY);
     valid(e);
+  });
+
+  it('**맨 앞의 목차만 제목을 그린다** — 수가 곱으로 불어나지 않는다. 앞의 것을 지우면 다음 것이 이어받는다', () => {
+    const e = open([p('앞'), { type: 'toc' }, h(1, '하나'), { type: 'blockquote', content: [{ type: 'toc' }] }, { type: 'toc' }]);
+    const tocs = () => [...e.view.dom.querySelectorAll('.wf-toc')].map((t) => t.querySelectorAll('li').length);
+    expect(tocs()).toEqual([1, 0, 0]);
+    expect(e.view.dom.querySelectorAll('.wf-toc')[2].textContent).toContain(TOC_SPARE);
+    e.commands.insertContentAt(0, { type: 'toc' });
+    expect(tocs()).toEqual([1, 0, 0, 0]);
+    e.commands.deleteRange({ from: 0, to: 1 });
+    expect(tocs()).toEqual([1, 0, 0]);
+    valid(e);
+  });
+
+  it('목차 2,000개와 제목 2,000개도 멈추지 않는다', () => {
+    const many = Array.from({ length: 2000 }, (_, i) => [{ type: 'toc' }, h(1, `제목 ${i}`)]).flat();
+    const e = open(many);
+    expect(e.view.dom.querySelectorAll('.wf-toc li')).toHaveLength(2000);
   });
 
   it('누르면 그 제목으로 간다 — 앞의 글이 늘어 자리가 밀려도', () => {

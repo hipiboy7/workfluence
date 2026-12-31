@@ -2,6 +2,7 @@ import { BadRequestException, Controller, Delete, Get, Module, Param, Post, Req,
 import { FileInterceptor, MulterModule } from '@nestjs/platform-express';
 import type { AttachmentView } from '@workfluence/shared';
 import type { Request, Response } from 'express';
+import { pipeline } from 'node:stream/promises';
 import { AuthGuard, CurrentUser, type SessionUser } from '../auth/auth.guard';
 import { metaOf } from '../common/request-meta';
 import { UuidPipe } from '../common/uuid.pipe';
@@ -56,13 +57,16 @@ export class AttachmentsController {
    */
   @Get('attachments/:id/image')
   async image(@Param('id', UuidPipe) id: string, @CurrentUser() me: SessionUser, @Res() res: Response): Promise<void> {
-    const { row, data } = await this.svc.image(id, me);
+    const { row, size, data } = await this.svc.image(id, me);
     res.setHeader('Content-Type', row.mime);
-    res.setHeader('Content-Length', String(data.length));
+    res.setHeader('Content-Length', String(size));
     res.setHeader('Content-Disposition', 'inline');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
-    res.end(data);
+    // 받는 쪽이 끊으면 읽던 파일도 닫힌다. 그것은 우리 쪽 실패가 아니다
+    await pipeline(data, res).catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== 'ERR_STREAM_PREMATURE_CLOSE') throw e;
+    });
   }
 
   @Delete('attachments/:id')

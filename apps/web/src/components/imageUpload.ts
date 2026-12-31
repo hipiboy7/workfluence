@@ -14,46 +14,87 @@ import { cleanAlt, hereOrigin, wikiImageSrc } from './richNodes';
 /** 파일 하나를 올리고 본문에 담을 주소를 준다. 실패하면 까닭을 담은 오류를 던진다 */
 export type UploadImage = (file: File) => Promise<string>;
 
+type Job = {
+  id: number;
+  /** 다음 장을 넣을 자리 — 변경마다 옮겨 따라간다 */
+  pos: number;
+  /** 커서 자리에서 시작했고 그 뒤로 커서가 그대로면 그 커서. 사람이 커서를 옮겼거나 끌어 놓은 것이면 `null` */
+  caret: number | null;
+  done: number;
+  total: number;
+};
 export type UploadState = {
-  /** 올리는 중인 묶음 — `pos`가 `null`이면 자리를 잃었다(남의 변경이 문서를 통째로 갈아 끼웠다) */
-  jobs: readonly { id: number; pos: number | null; done: number; total: number }[];
+  /** 올리는 중인 묶음 */
+  jobs: readonly Job[];
+  /**
+   * 방금 넣은 것의 바로 뒤 — 커서가 `caret`에 그대로 있는 동안만. 같은 자리에서 잇달아 붙이면 여기서부터 이어 넣는다. 커서가 글 줄에 남아 있어, 없으면 뒤에
+   * 붙인 그림이 앞의 것 **위로** 간다(병합 전 코드 리뷰)
+   */
+  tail: { caret: number; pos: number } | null;
   error: string | null;
 };
 type Meta =
-  | { type: 'start'; id: number; pos: number; total: number }
+  | { type: 'start'; id: number; pos: number; caret: number | null; total: number }
   | { type: 'at'; id: number; pos: number }
   | { type: 'step'; id: number }
   | { type: 'end'; id: number }
   | { type: 'error'; message: string | null };
 
 const key = new PluginKey<UploadState>('imageUpload');
-const IDLE: UploadState = { jobs: [], error: null };
+const IDLE: UploadState = { jobs: [], tail: null, error: null };
 export const uploadState = (state: EditorState): UploadState => key.getState(state) ?? IDLE;
 /** 이 편집기가 그림을 올릴 수 있는가 — 댓글 칸은 올리지 못한다 */
 export const canUploadImages = (e: Editor): boolean => key.get(e.state) !== undefined;
 
 export const ONLY_IMAGES = '그림 파일만 본문에 넣을 수 있다. 다른 파일은 보기 화면의 "파일 첨부"로 올린다';
 
+/**
+ * 변경 뒤의 자리. 둘레가 지워졌으면 **실제로 달라진 범위**로 옮긴다 — 실시간 편집은 동료가 한 글자만 쳐도 문서 전체를 갈아 끼워(y-tiptap) 변경의
+ * 자리표만 보면 늘 "지워졌다"가 된다. 달라진 곳의 앞이면 그대로, 뒤면 늘어난 만큼 밀고, 가운데면 그 시작이다
+ */
+function follow(tr: Transaction, pos: number): number {
+  const at = tr.mapping.mapResult(pos, -1);
+  if (!at.deleted) return at.pos;
+  const start = tr.before.content.findDiffStart(tr.doc.content);
+  const end = tr.before.content.findDiffEnd(tr.doc.content);
+  if (start === null || !end || pos <= start) return pos;
+  // 같은 글자가 되풀이되면 앞에서 잰 것과 뒤에서 잰 것이 겹친다
+  const overlap = Math.max(0, start - Math.min(end.a, end.b));
+  return pos >= end.a + overlap ? pos + end.b - end.a : start;
+}
+
+/** 두 자리가 같은 글 줄(또는 같은 자리)인가 — 같은 줄에서 겹쳐 올린 것은 앞 것의 뒤에 이어 넣는다 */
+function sameSpot(doc: PMNode, a: number, b: number): boolean {
+  if (a === b) return true;
+  const $a = doc.resolve(a);
+  return $a.parent.isTextblock && $a.sameParent(doc.resolve(b));
+}
+
 function reduce(prev: UploadState, tr: Transaction): UploadState {
+  const m = tr.getMeta(key) as Meta | undefined;
   let next = prev;
-  if (tr.docChanged && prev.jobs.length) {
+  if (prev.jobs.length || prev.tail) {
+    const caret = tr.selection.from;
+    const stays = (c: number) => (tr.docChanged ? follow(tr, c) : c) === caret;
+    // 넣느라 커서가 옮겨진 것(빈 줄을 대신한 때)은 사람이 옮긴 것이 아니다
+    const ours = m?.type === 'at' ? m.id : null;
     next = {
       ...prev,
-      jobs: prev.jobs.map((j) => {
-        if (j.pos === null) return j;
-        const at = tr.mapping.mapResult(j.pos, -1);
-        return { ...j, pos: at.deleted ? null : at.pos };
-      }),
+      jobs: prev.jobs.map((j) => ({ ...j, pos: tr.docChanged ? follow(tr, j.pos) : j.pos, caret: j.caret !== null && (j.id === ours || stays(j.caret)) ? caret : null })),
+      tail: prev.tail && stays(prev.tail.caret) ? { caret, pos: tr.docChanged ? follow(tr, prev.tail.pos) : prev.tail.pos } : null,
     };
   }
-  const m = tr.getMeta(key) as Meta | undefined;
   if (!m) return next;
-  const edit = (f: (j: UploadState['jobs'][number]) => UploadState['jobs'][number]) => next.jobs.map((j) => ('id' in m && j.id === m.id ? f(j) : j));
+  const edit = (f: (j: Job) => Job) => next.jobs.map((j) => ('id' in m && j.id === m.id ? f(j) : j));
   switch (m.type) {
     case 'start':
-      return { error: null, jobs: [...next.jobs, { id: m.id, pos: m.pos, done: 0, total: m.total }] };
-    case 'at':
-      return { ...next, jobs: edit((j) => ({ ...j, pos: m.pos })) };
+      return { ...next, error: null, jobs: [...next.jobs, { id: m.id, pos: m.pos, caret: m.caret, done: 0, total: m.total }] };
+    case 'at': {
+      const was = prev.jobs.find((j) => j.id === m.id);
+      const mine = next.jobs.find((j) => j.id === m.id);
+      const jobs = next.jobs.map((j, i) => (j.id === m.id || (was && sameSpot(tr.before, was.pos, prev.jobs[i].pos)) ? { ...j, pos: m.pos } : j));
+      return { ...next, jobs, tail: mine && mine.caret !== null ? { caret: mine.caret, pos: m.pos } : next.tail };
+    }
     case 'step':
       return { ...next, jobs: edit((j) => ({ ...j, done: j.done + 1 })) };
     case 'end':
@@ -143,11 +184,13 @@ export async function insertImages(e: Editor, files: Iterable<File>, upload: Upl
   const send = (m: Meta) => {
     if (!e.isDestroyed) e.view.dispatch(e.state.tr.setMeta(key, m));
   };
-  const images = imagesIn(files);
+  const all = [...files];
+  const images = imagesIn(all);
   if (!images.length) return send({ type: 'error', message: ONLY_IMAGES });
   const id = ++seq;
-  send({ type: 'start', id, pos: at ?? e.state.selection.to, total: images.length });
-  const failed: string[] = [];
+  const { from, to } = e.state.selection;
+  send({ type: 'start', id, pos: at ?? uploadState(e.state).tail?.pos ?? to, caret: at === undefined ? from : null, total: images.length });
+  const failed = all.filter((f) => !images.includes(f)).map((f) => `${f.name}: 그림 파일이 아니다`);
   for (const raw of images) {
     const { file, alt } = named(raw, new Date());
     try {

@@ -652,7 +652,12 @@ dl.meta dt { color: var(--muted); font-size: 12px; }
 .editor .ProseMirror ul[data-type='taskList'] > li > label { flex: 0 0 auto; position: relative; display: inline-flex; align-items: center; height: 27px; margin: 0; user-select: none; }
 .editor .ProseMirror ul[data-type='taskList'] > li > div { flex: 1 1 auto; min-width: 0; }
 .editor .ProseMirror ul[data-type='taskList'] input[type='checkbox'] { width: 17px; height: 17px; margin: 0; accent-color: var(--accent); }
-.editor .ProseMirror ul[data-type='taskList'] input[type='checkbox']:disabled { opacity: 1; cursor: default; }
+/* 읽는 화면 — 브라우저는 눌리지 않는 네모를 흐리게 그려 체크된 것이 잘 보이지 않는다. 같은 모양을 직접 그린다 */
+.editor .ProseMirror ul[data-type='taskList'] input[type='checkbox']:disabled { appearance: none; display: grid; place-content: center; border: 1.5px solid var(--border-strong); border-radius: 3px; background: var(--surface); opacity: 1; cursor: default; }
+.editor .ProseMirror ul[data-type='taskList'] input[type='checkbox']:disabled:checked { background: var(--accent); border-color: var(--accent); }
+.editor .ProseMirror ul[data-type='taskList'] input[type='checkbox']:disabled:checked::before { content: ''; width: 10px; height: 10px; background: #fff; clip-path: polygon(14% 44%, 0 59%, 41% 95%, 100% 20%, 85% 7%, 40% 66%); }
+@media (forced-colors: active) { .editor .ProseMirror ul[data-type='taskList'] input[type='checkbox']:disabled { appearance: auto; } }
+.editor .ProseMirror ul[data-type='taskList'] > li > div > p:not(:last-child) { margin-bottom: 4px; }
 .doc .editor.readonly table { display: block; overflow-x: auto; }
 
 /* 일반 편집기(댓글 등)는 테두리 유지 */

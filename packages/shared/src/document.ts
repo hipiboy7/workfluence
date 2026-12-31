@@ -436,13 +436,16 @@ export function isBlankDocument(doc: DocNode): boolean {
   return blank && extractText(doc) === '';
 }
 
-/** 문서의 그림 주소들 — 처음 나온 차례로, 겹치지 않게. 주소가 어긋난 것은 뺀다 */
-export function imageSources(doc: DocNode): string[] {
-  const out = new Set<string>();
+/**
+ * 문서의 그림 주소 → **나오는 횟수** (P22 FR-2550). 어긋난 주소는 뺀다. 내보내기는 그림을 나오는 자리마다 담으므로 크기를 셀 때 횟수가 있어야 한다 — 겹치지
+ * 않는 주소만 세면 큰 그림 하나를 되풀이해 상한을 넘긴다(병합 전 보안 검토)
+ */
+export function imageSources(doc: DocNode): Map<string, number> {
+  const out = new Map<string, number>();
   walkNodes(doc, (n) => {
-    if (n.type === 'image' && isImageSrc(n.attrs?.src)) out.add(n.attrs.src);
+    if (n.type === 'image' && isImageSrc(n.attrs?.src)) out.set(n.attrs.src, (out.get(n.attrs.src) ?? 0) + 1);
   });
-  return [...out];
+  return out;
 }
 
 export type DocHeading = { index: number; level: number; text: string };
@@ -467,6 +470,21 @@ export function headingsOf(doc: DocNode): DocHeading[] {
 
 /** 노드 안의 글자만 이어 붙인다 */
 const inlineText = (n: DocNode): string => n.text ?? (n.content ?? []).map(inlineText).join('');
+
+/** 뒤의 판에서 더한 노드 — 그 판을 모르는 화면은 이 노드가 든 문서를 열면 본문을 비우거나 지운다 (P22 H절) */
+const NODE_SINCE: Readonly<Record<string, number>> = { image: 3, callout: 3, toc: 3, taskList: 3, taskItem: 3 };
+
+/**
+ * 이 문서를 잃지 않고 고치려면 화면이 알아야 하는 문서 판. 적힌 `schemaVersion`이 아니라 **쓰인 노드**로 본다 — 서버는 저장할 때마다 지금 판을 찍어서, 새 노드가
+ * 없는 문서까지 옛 화면을 막게 된다
+ */
+export function schemaVersionNeeded(doc: DocNode): number {
+  let need = 1;
+  walkNodes(doc, (n) => {
+    if (Object.hasOwn(NODE_SINCE, n.type)) need = Math.max(need, NODE_SINCE[n.type]);
+  });
+  return need;
+}
 
 /** 빈 문서. 새 페이지의 초기 본문. 스키마 버전을 함께 박는다 (`CLAUDE.md` 6절). */
 /**

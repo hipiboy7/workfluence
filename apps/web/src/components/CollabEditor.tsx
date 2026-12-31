@@ -4,6 +4,7 @@ import CollaborationCaret from '@tiptap/extension-collaboration-caret';
 import { useEffect, useRef, useState } from 'react';
 import { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
+import { COLLAB_SCHEMA_PARAM, DOCUMENT_SCHEMA_VERSION } from '@workfluence/shared';
 import { CollabLink, colorFor, type CollabState } from './collabLink';
 import type { ScrollMargin } from './Editor';
 import { editorExtensions } from './extensions';
@@ -84,7 +85,7 @@ function LiveEditor({ pageId, me, editable = true, onPeers, onState, onSaveBlock
     // 값을 따로 두면 그것이 어긋나는 날이 온다 (5절 하드코딩 금지의 예외: 자기 자신)
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const link = new CollabLink({
-      url: `${proto}//${window.location.host}/api/ws/pages/${pageId}`,
+      url: `${proto}//${window.location.host}/api/ws/pages/${pageId}?${COLLAB_SCHEMA_PARAM}=${DOCUMENT_SCHEMA_VERSION}`,
       doc: ydoc,
       awareness,
       user: { name: me.displayName, color: colorFor(me.displayName) },
