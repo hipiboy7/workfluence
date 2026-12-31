@@ -3,6 +3,7 @@ import type { AddMemberDto, CreateSpaceDto, SpaceMemberView, SpaceStatusDto, Spa
 import { AuditService } from '../audit/audit.service';
 import type { SessionUser } from '../auth/auth.guard';
 import type { RequestMeta } from '../common/request-meta';
+import { RevocationBus } from '../common/revocation.bus';
 import { DB, type Db } from '../db/db.module';
 import { SpacesService } from './spaces.service';
 
@@ -16,6 +17,7 @@ export class SpaceUseCases {
     private readonly spaces: SpacesService,
     private readonly audit: AuditService,
     @Inject(DB) private readonly db: Db,
+    private readonly revocation: RevocationBus,
   ) {}
 
   async create(dto: CreateSpaceDto, me: SessionUser, meta: RequestMeta): Promise<SpaceView> {
@@ -78,14 +80,20 @@ export class SpaceUseCases {
         tx,
       );
     });
+    // 읽기만 하는 자리로 내려갔으면 열린 편집 연결을 바로 끊는다. 커밋 전에 부르면 옛 자리로 판정해 놓친다 (P23 D.4-11)
+    this.revocation.recheckSpace(id);
     return this.spaces.members(id, me);
   }
 
   async removeMember(id: string, userId: string, me: SessionUser, meta: RequestMeta): Promise<SpaceMemberView[]> {
     await this.db.transaction(async (tx) => {
-      await this.spaces.removeMember(id, userId, me, tx);
-      await this.audit.record({ action: 'space.member.remove', actorId: me.id, targetType: 'space', targetId: id, detail: { userId }, ip: meta.ip }, tx);
+      const { restrictedPages } = await this.spaces.removeMember(id, userId, me, tx);
+      // 페이지 제한의 목록에서도 빠졌으면 어느 페이지였는지 남긴다 — 다시 넣어도 그 목록은 돌아오지 않는다 (P23 A.1-5)
+      const detail = restrictedPages.length ? { userId, restrictedPages } : { userId };
+      await this.audit.record({ action: 'space.member.remove', actorId: me.id, targetType: 'space', targetId: id, detail, ip: meta.ip }, tx);
     });
+    // 커밋된 뒤에 — 열린 편집 연결을 주기를 기다리지 않고 끊는다 (P23 D.4-11)
+    this.revocation.recheckSpace(id);
     return this.spaces.members(id, me);
   }
 }

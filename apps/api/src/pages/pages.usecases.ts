@@ -5,11 +5,12 @@ import { AuditService } from '../audit/audit.service';
 import type { SessionUser } from '../auth/auth.guard';
 import { ConcurrencyGate } from '../auth/domain/concurrency-gate';
 import type { RequestMeta } from '../common/request-meta';
+import { RevocationBus } from '../common/revocation.bus';
 import { DB, type Db } from '../db/db.module';
 import { MentionMailService } from '../mail/mention-mail.service';
 import type { MentionOutcome } from '../notifications/notifications.service';
-import { SpacesService } from '../spaces/spaces.service';
 import { CollabGateway } from './collab/collab.gateway';
+import { PageAccessService } from './page-access.service';
 import { PagesService } from './pages.service';
 
 /**
@@ -25,9 +26,10 @@ export class PageUseCases {
     private readonly audit: AuditService,
     private readonly collab: CollabGateway,
     private readonly mentionMail: MentionMailService,
-    private readonly spaces: SpacesService,
+    private readonly access: PageAccessService,
     @Inject(DB) private readonly db: Db,
     private readonly attachments: AttachmentsService,
+    private readonly revocation: RevocationBus,
   ) {}
 
   async create(dto: CreatePageDto, me: SessionUser, meta: RequestMeta): Promise<PageView> {
@@ -68,12 +70,17 @@ export class PageUseCases {
   }
 
   async move(id: string, dto: MovePageDto, me: SessionUser, meta: RequestMeta): Promise<{ page: PageSummary }> {
-    return this.db.transaction(async (tx) => {
-      const { page, from, to } = await this.pages.move(id, dto, me, tx);
+    const { page, recheck } = await this.db.transaction(async (tx) => {
+      const { page, from, to, inherited } = await this.pages.move(id, dto, me, tx);
       // **어디서 어디로 옮겼나를 남긴다** (P14 병합 전 검토) — 요청한 값만 적으면 형제 수로 잘린 실제 자리와 옛 부모가 남지 않았다
-      await this.audit.record({ action: 'page.move', actorId: me.id, targetType: 'page', targetId: id, detail: { from, to }, ip: meta.ip }, tx);
-      return { page };
+      // 물려받는 보기 제한이 바뀌었으면 그것도 — 옮기기가 제한을 벗기거나 씌운다. 막지 않고 남긴다 (P23 D.4-5, FR-2608)
+      const detail = inherited ? { from, to, inheritedRestrictions: inherited } : { from, to };
+      await this.audit.record({ action: 'page.move', actorId: me.id, targetType: 'page', targetId: id, detail, ip: meta.ip }, tx);
+      return { page, recheck: inherited ? await this.access.withDescendants(id, tx) : [] };
     });
+    // 커밋된 뒤에 — 새 상위의 제한에 걸린 사람의 편집 연결을 그 자리에서 다시 본다 (P23 D.4-6)
+    this.revocation.recheckPages(recheck);
+    return { page };
   }
 
   async remove(id: string, me: SessionUser, meta: RequestMeta): Promise<{ ok: true }> {
@@ -100,8 +107,7 @@ export class PageUseCases {
    * (`CollabGateway.setTitle`). 실시간 편집이 꺼져 있으면 `applied: false`
    */
   async collabTitle(id: string, title: string, me: SessionUser): Promise<{ applied: boolean }> {
-    const page = await this.pages.get(id, me);
-    await this.spaces.assertWrite(page.spaceId, me);
+    await this.access.assertWrite(id, me);
     const applied = await this.collab.setTitle(id, title, me.id);
     // **바꾼 사람을 남긴다** (병합 전 보안 검토 L2). 저장의 작성자는 마지막으로 친 사람이라, 뒤에 다른 사람이 치면 제목을 바꾼 사람이
     // 이력과 감사로그에서 사라진다 — flush의 `page.collab.flush`(P7 보안 검토 F3)와 같은 까닭이다
@@ -116,8 +122,7 @@ export class PageUseCases {
   async flush(id: string, dto: FlushCollabDto, me: SessionUser): Promise<{ saved: boolean; reason: string; unchanged: boolean; currentVersionNo: number }> {
     // **쓰기 권한을 본다.** WebSocket을 거치지 않고 부를 수 있는 경로이고, 읽기만 되는 사람이 강제 저장을 일으키면 유휴 묶음(FR-707)이
     // 무력해진다 (자체 점검 16)
-    const page = await this.pages.get(id, me);
-    await this.spaces.assertWrite(page.spaceId, me);
+    await this.access.assertWrite(id, me);
     const result = await this.collab.flush(id, dto.title, dto.snapshot ? new Uint8Array(Buffer.from(dto.snapshot, 'base64')) : undefined);
     // **누가 눌렀는지 남긴다** (P7 보안 검토 F3). 저장되는 버전의 작성자는 실제로 글자를 바꾼 사람(FR-802)이라, 이것이 없으면 "B가 A의 문서를
     // B가 정한 제목으로 남겼는데 이력과 감사로그에는 A만 보이는" 상태가 된다

@@ -7,10 +7,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { blobPath } from '../attachments/domain/blob-path';
 import { databaseUrl, loadEnv } from '../config/config.module';
 import { attachments } from '../db/schema';
-import { InAppChannel, NotificationsService } from '../notifications/notifications.service';
+import { PageAccessService } from '../pages/page-access.service';
 import { PagesService } from '../pages/pages.service';
 import { SpacesService } from '../spaces/spaces.service';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../test/db';
+import { testNotifications } from '../test/notifications';
 import { auditPurge } from './audit-purge';
 import { searchReindex } from './reindex';
 import { trashPurge } from './trash-purge';
@@ -51,7 +52,7 @@ beforeEach(async () => {
   );
   userId = r.rows[0].id;
   const spaces = new SpacesService(db);
-  pages = new PagesService(db, spaces, new NotificationsService(db, new InAppChannel()));
+  pages = new PagesService(db, spaces, new PageAccessService(db, spaces), testNotifications(db));
   spaceId = (await spaces.create({ name: '정리방', kind: 'personal', categoryId: null, description: '' }, { id: userId, role: 'admin' })).id;
 });
 afterEach(() => vi.restoreAllMocks());

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { NOTIFICATION_KINDS, ROLES, SPACE_KINDS, SPACE_MEMBER_ROLES, SPACE_STATUSES, USER_STATUSES } from './constants';
+import { NOTIFICATION_KINDS, PAGE_RESTRICTIONS, ROLES, SPACE_KINDS, SPACE_MEMBER_ROLES, SPACE_STATUSES, USER_STATUSES } from './constants';
 import { DELEGABLE_ACTIONS } from './permissions';
 import { V1_READ_FORMATS } from './v1';
 
@@ -31,6 +31,8 @@ const authorship = {
   updatedByName: z.string(),
   createdAt: iso,
 };
+/** 페이지에 직접 건 제한 — 거는 길은 화면뿐이다 (P23 A.1-6) */
+const restriction = z.enum(PAGE_RESTRICTIONS);
 export const v1PageSummary = z.object({
   id: z.string(),
   spaceId: z.string(),
@@ -39,6 +41,7 @@ export const v1PageSummary = z.object({
   position: z.number().int(),
   currentVersionNo: z.number().int(),
   updatedAt: iso,
+  restriction,
   ...authorship,
 });
 /** 목록이 `limit`에서 잘렸는가 — 잘렸으면 `true`, 에이전트가 부분 목록을 전체로 읽지 않게 */
@@ -57,6 +60,7 @@ export const v1Page = z.object({
   position: z.number().int(),
   currentVersionNo: z.number().int(),
   updatedAt: iso,
+  restriction,
   ...authorship,
   format: readFormat,
   body,
@@ -134,7 +138,7 @@ export const v1SearchHit = z.object({ pageId: z.string(), spaceId: z.string(), s
 export const v1Template = z.object({ id: z.string(), name: z.string(), description: z.string().nullable(), updatedAt: iso, format: readFormat, body });
 export const v1TrashPage = z.object({ id: z.string(), title: z.string(), spaceId: z.string(), spaceName: z.string(), deletedAt: iso, deletedByName: z.string() });
 export const v1TrashSpace = z.object({ id: z.string(), key: z.string(), name: z.string(), deletedAt: iso, createdByName: z.string() });
-export const v1PageRestored = z.object({ ok: z.literal(true), movedToRoot: z.boolean().describe('부모가 없어졌으면 맨 위로 되살린다') });
+export const v1PageRestored = z.object({ ok: z.literal(true), movedToRoot: z.boolean().describe('부모가 없어졌으면 맨 위로 되살린다'), restrictionCarried: z.boolean().describe('맨 위로 올라가며 상위 페이지에서 물려받던 보기 제한을 이 페이지에 옮겨 적었으면 true') });
 export const v1Notification = z.object({
   id: z.string(),
   kind: z.enum(NOTIFICATION_KINDS),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PASSWORD_POLICY } from './constants';
+import { PAGE_RESTRICTIONS, PASSWORD_POLICY, type SpaceMemberRole } from './constants';
 import {
   DELEGABLE_ACTIONS,
   DELEGATION,
@@ -13,10 +13,16 @@ import {
   countCharClasses,
   grantsForRole,
   isAdminRole,
+  pageAccess,
   passwordRuleText,
+  carryRestriction,
+  restrictionToStore,
+  sameRestriction,
   spaceAccess,
   suspendProblem,
   unsuspendProblem,
+  type PageRestrictionLink,
+  type Principal,
 } from './permissions';
 
 const root = { id: 'r', role: 'root' as const };
@@ -314,6 +320,120 @@ describe('spaceAccess', () => {
   });
 });
 
+describe('pageAccess — 페이지 하나의 판정 (P23 C.2, FR-2600·2601)', () => {
+  const team = { kind: 'team' as const, status: 'active' as const, createdBy: 'm' };
+  const personal = { kind: 'personal' as const, status: 'active' as const, createdBy: 'm' };
+  const NONE = { canRead: false, canWrite: false, canComment: false, canRestrict: false };
+  const ALL = { canRead: true, canWrite: true, canComment: true, canRestrict: true };
+  const READ = { ...NONE, canRead: true };
+
+  const link = (restriction: PageRestrictionLink['restriction'], mine: PageRestrictionLink['mine'] = null): PageRestrictionLink => ({ restriction, mine });
+  const free = link('none');
+  /** 팀 공간에서 그 역할로 본다. 역할이 없으면 Crew가 아니다 */
+  const inTeam = (who: Principal, role: SpaceMemberRole | null, chain: PageRestrictionLink[], over: Partial<typeof team> | { status: 'suspended' } = {}) =>
+    pageAccess(who, { kind: 'team', access: spaceAccess(who, { ...team, ...over }, role, 3) }, chain);
+
+  it('제한이 없으면 공간의 판정과 같다', () => {
+    expect(inTeam(other, 'editor', [free, free])).toEqual(ALL);
+    expect(inTeam(other, 'viewer', [free])).toEqual(READ);
+    expect(inTeam(other, null, [free])).toEqual(NONE);
+    expect(inTeam(member, 'owner', [free])).toEqual(ALL);
+    expect(inTeam(admin, null, [free])).toEqual(ALL);
+  });
+
+  it('**보기 제한은 목록에 있는 사람만 본다** — 고치는 것은 그 가운데 고칠 사람만', () => {
+    expect(inTeam(other, 'editor', [link('view')])).toEqual(NONE);
+    expect(inTeam(other, 'editor', [link('view', 'view')])).toEqual({ ...READ, canComment: true });
+    expect(inTeam(other, 'editor', [link('view', 'edit')])).toEqual(ALL);
+  });
+
+  it('**편집 제한은 누구나 보고 고칠 사람만 고친다** — 댓글은 공간에 쓸 수 있으면 단다 (쟁점 5)', () => {
+    expect(inTeam(other, 'editor', [link('edit')])).toEqual({ ...READ, canComment: true });
+    expect(inTeam(other, 'editor', [link('edit', 'edit')])).toEqual(ALL);
+    // 목록에 보는 사람으로만 있으면 고치지 못한다 — DB는 이런 줄을 만들지 않지만 판정은 기본 거부다
+    expect(inTeam(other, 'editor', [link('edit', 'view')])).toEqual({ ...READ, canComment: true });
+  });
+
+  it('**보기 제한은 물려받는다** — 위의 것과 자기 것을 둘 다 통과한 사람만 본다 (FR-2601)', () => {
+    expect(inTeam(other, 'editor', [free, free, link('view')])).toEqual(NONE);
+    expect(inTeam(other, 'editor', [link('view', 'edit'), link('view')])).toEqual(NONE);
+    expect(inTeam(other, 'editor', [link('view'), link('view', 'edit')])).toEqual(NONE);
+    expect(inTeam(other, 'editor', [link('view', 'edit'), free, link('view', 'view')])).toEqual(ALL);
+  });
+
+  it('물려받은 보기 제한은 고칠 사람을 가르지 않는다 — 고치는 것은 자기 줄만 본다', () => {
+    expect(inTeam(other, 'editor', [free, link('view', 'view')])).toEqual(ALL);
+  });
+
+  it('**편집 제한은 물려받지 않는다** — 그 페이지에만 (쟁점 1)', () => {
+    expect(inTeam(other, 'editor', [free, link('edit')])).toEqual(ALL);
+  });
+
+  it('**제한은 좁히기만 한다** — 목록에 있어도 공간의 판정을 넘지 못한다 (A.1-1)', () => {
+    expect(inTeam(other, null, [link('view', 'edit')])).toEqual(NONE);
+    expect(inTeam(other, 'viewer', [link('view', 'edit')])).toEqual(READ);
+    expect(inTeam(other, 'viewer', [link('edit', 'edit')])).toEqual(READ);
+  });
+
+  it('관리자와 공간의 주인은 제한을 지나간다 (쟁점 2)', () => {
+    for (const chain of [[link('view')], [link('edit')], [free, link('view')]]) {
+      expect(inTeam(admin, null, chain)).toEqual(ALL);
+      expect(inTeam(root, null, chain)).toEqual(ALL);
+      expect(inTeam(member, 'owner', chain)).toEqual(ALL);
+    }
+  });
+
+  it('**스페이스 관리 전체를 받은 member는 지나가지 않는다** — 내용을 읽지 않는 권한이다 (P15)', () => {
+    const overseer = { ...other, grants: ['space.oversee'] };
+    expect(inTeam(overseer, null, [free])).toEqual(NONE);
+    expect(inTeam(overseer, 'editor', [link('view')])).toEqual(NONE);
+    expect(inTeam(overseer, 'editor', [link('edit')])).toEqual({ ...READ, canComment: true });
+  });
+
+  it('중지된 공간에서는 관리자도 고치거나 제한을 바꾸지 못한다', () => {
+    expect(inTeam(admin, null, [link('view')], { status: 'suspended' })).toEqual(READ);
+    expect(inTeam(member, 'owner', [free], { status: 'suspended' })).toEqual(READ);
+    expect(inTeam(other, 'editor', [link('view', 'edit')], { status: 'suspended' })).toEqual(READ);
+  });
+
+  it('개인 공간에서는 제한을 걸지 못한다 (A.1-4)', () => {
+    const own = (who: Principal) => pageAccess(who, { kind: 'personal', access: spaceAccess(who, personal, null, 0) }, [free]);
+    expect(own(member)).toEqual({ ...ALL, canRestrict: false });
+    expect(own(admin)).toEqual({ ...ALL, canRestrict: false });
+    expect(own(other)).toEqual(NONE);
+  });
+
+  it('**읽지 못하면 아무것도 못 한다** — 공간이 쓰기만 참으로 말해도 (Crew에서 빠진 만든 사람, 보류 36)', () => {
+    const gone = spaceAccess(member, team, null, 2);
+    expect(gone).toMatchObject({ canRead: false, canWrite: true, isOwner: true });
+    expect(pageAccess(member, { kind: 'team', access: gone }, [free])).toEqual(NONE);
+  });
+
+  it('빈 사슬과 비로그인은 전부 거부 — 관리자여도', () => {
+    expect(inTeam(admin, null, [])).toEqual(NONE);
+    expect(inTeam(member, 'owner', [])).toEqual(NONE);
+    expect(pageAccess(null, { kind: 'team', access: spaceAccess(admin, team, null, 1) }, [free])).toEqual(NONE);
+  });
+
+  it('**읽을 수 있으면 조상도 모두 읽을 수 있다** — 빵부스러기를 따로 거르지 않는 근거. 깊이 3의 모든 사슬에서', () => {
+    const links = PAGE_RESTRICTIONS.flatMap((r) => ([null, 'view', 'edit'] as const).map((m) => link(r, m)));
+    let readable = 0;
+    for (const role of ['owner', 'editor', 'viewer', null] as const)
+      for (const a of links)
+        for (const b of links)
+          for (const c of links) {
+            const got = inTeam(other, role, [a, b, c]);
+            // 어떤 사슬에서도 고치기·댓글·제한은 읽기를 넘지 않는다
+            if (!got.canRead) expect(got).toEqual(NONE);
+            if (!got.canRead) continue;
+            readable += 1;
+            expect(inTeam(other, role, [b, c]).canRead).toBe(true);
+            expect(inTeam(other, role, [c]).canRead).toBe(true);
+          }
+    expect(readable).toBeGreaterThan(0);
+  });
+});
+
 describe('categoryAccess — 분류의 이름 바꾸기·지우기 (P15 C.3, 보류 33)', () => {
   const mine = { createdBy: 'm' };
 
@@ -523,5 +643,91 @@ describe('canResetPasswordByMail — 내 email로 재설정 링크를 받을 수
   it('**승인 대기·정지는 받지 않는다** — 로그인할 수 없는 계정이다', () => {
     expect(canResetPasswordByMail({ ...local, status: 'pending' })).toBe(false);
     expect(canResetPasswordByMail({ ...local, status: 'suspended' })).toBe(false);
+  });
+});
+
+describe('restrictionToStore — 걸 때 실제로 적을 것 (P23 D.2 · A.1-3)', () => {
+  const people = [{ userId: 'a', canEdit: false }, { userId: 'b', canEdit: true }];
+
+  it('없음이면 목록을 비운다 — 거는 사람도 넣지 않는다', () => {
+    expect(restrictionToStore({ level: 'none', people }, 'me')).toEqual({ level: 'none', people: [] });
+  });
+
+  it('편집 제한이면 목록의 모두가 고칠 사람이다', () => {
+    expect(restrictionToStore({ level: 'edit', people }, null).people).toEqual([{ userId: 'a', canEdit: true }, { userId: 'b', canEdit: true }]);
+  });
+
+  it('보기 제한이면 고칠 사람을 받은 대로 가른다', () => {
+    expect(restrictionToStore({ level: 'view', people }, null)).toEqual({ level: 'view', people });
+  });
+
+  it('**거는 사람이 Crew면 고칠 사람으로 넣는다** — 보기로만 적어 보냈어도 스스로 잠기지 않는다', () => {
+    expect(restrictionToStore({ level: 'view', people: [] }, 'me').people).toEqual([{ userId: 'me', canEdit: true }]);
+    expect(restrictionToStore({ level: 'view', people }, 'a').people).toEqual([{ userId: 'a', canEdit: true }, { userId: 'b', canEdit: true }]);
+  });
+});
+
+describe('sameRestriction', () => {
+  const a = { userId: 'a', canEdit: true };
+  const b = { userId: 'b', canEdit: false };
+  it('줄의 순서는 보지 않고, 단계·사람·고치기가 다르면 다르다', () => {
+    expect(sameRestriction({ level: 'view', people: [a, b] }, { level: 'view', people: [b, a] })).toBe(true);
+    expect(sameRestriction({ level: 'view', people: [a] }, { level: 'edit', people: [a] })).toBe(false);
+    expect(sameRestriction({ level: 'view', people: [a] }, { level: 'view', people: [a, b] })).toBe(false);
+    expect(sameRestriction({ level: 'view', people: [b] }, { level: 'view', people: [{ ...b, canEdit: true }] })).toBe(false);
+  });
+});
+
+describe('carryRestriction — 맨 위로 되살릴 때 옮겨 적을 제한 (P23 D.4-1, FR-2610)', () => {
+  const none = { level: 'none' as const, people: [] };
+  const see = (userId: string) => ({ userId, canEdit: false });
+  const edit = (userId: string) => ({ userId, canEdit: true });
+
+  it('물려받던 것이 없으면 자기 것 그대로다', () => {
+    const own = { level: 'edit' as const, people: [edit('a')] };
+    expect(carryRestriction(own, [])).toBe(own);
+  });
+
+  it('**자기가 없음이었으면 볼 사람 모두가 고친다** — 거짓으로 적으면 고치던 사람이 못 고친다', () => {
+    expect(carryRestriction(none, [['a', 'b']])).toEqual({ level: 'view', people: [edit('a'), edit('b')] });
+  });
+
+  it('상위가 여럿이면 **모두에 든 사람**만 본다', () => {
+    expect(carryRestriction(none, [['a', 'b', 'c'], ['b', 'c', 'd']])).toEqual({ level: 'view', people: [edit('b'), edit('c')] });
+  });
+
+  it('자기도 보기 제한이면 자기 목록과도 겹쳐야 하고, 고칠 사람은 자기 목록을 따른다', () => {
+    expect(carryRestriction({ level: 'view', people: [edit('b'), see('c'), edit('z')] }, [['a', 'b', 'c']])).toEqual({ level: 'view', people: [edit('b'), see('c')] });
+  });
+
+  it('자기가 편집 제한이었으면 볼 사람은 상위가, 고칠 사람은 자기 목록이 정한다 — 상위 목록에 없는 고칠 사람은 넣지 않는다', () => {
+    expect(carryRestriction({ level: 'edit', people: [edit('b'), edit('z')] }, [['a', 'b']])).toEqual({ level: 'view', people: [see('a'), edit('b')] });
+  });
+
+  it('겹치는 사람이 없으면 빈 목록의 보기 제한이다 — 열지 않는다', () => {
+    expect(carryRestriction(none, [['a'], ['b']])).toEqual({ level: 'view', people: [] });
+  });
+
+  it('**옮겨 적은 뒤의 판정이 옮기기 전과 같다** — 두 사람의 모든 조합에서', () => {
+    const user = { id: 'u', role: 'member' as const };
+    const space = { kind: 'team' as const, access: spaceAccess(user, { kind: 'team', status: 'active', createdBy: 'o' }, 'editor', 3) };
+    const mineOf = (s: { people: { userId: string; canEdit: boolean }[] }) => {
+      const p = s.people.find((x) => x.userId === 'u');
+      return p ? (p.canEdit ? ('edit' as const) : ('view' as const)) : null;
+    };
+    const lists = [[], [see('u')], [edit('u')], [edit('x')], [edit('u'), see('x')]];
+    let n = 0;
+    for (const level of PAGE_RESTRICTIONS)
+      for (const own of level === 'none' ? [[]] : lists.map((l) => (level === 'edit' ? l.map((p) => ({ ...p, canEdit: true })) : l)))
+        for (const up1 of lists)
+          for (const up2 of [null, ...lists]) {
+            const self = { level, people: own };
+            const ups = up2 ? [up1, up2] : [up1];
+            const before = pageAccess(user, space, [{ restriction: level, mine: mineOf(self) }, ...ups.map((people) => ({ restriction: 'view' as const, mine: mineOf({ people }) }))]);
+            const next = carryRestriction(self, ups.map((l) => l.map((p) => p.userId)));
+            expect(pageAccess(user, space, [{ restriction: next.level, mine: mineOf(next) }])).toEqual(before);
+            n += 1;
+          }
+    expect(n).toBe(11 * 5 * 6);
   });
 });

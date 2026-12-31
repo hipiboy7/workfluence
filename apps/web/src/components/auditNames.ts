@@ -41,6 +41,7 @@ export const AUDIT_ACTION_NAMES: Record<AuditAction, string> = {
   // 호출하는 곳이 없는 옛 종류다(P2 자체 점검 11) — 버전 복원과 휴지통의 되살리기는 아래의 두 종류가 남긴다
   'page.restore': '페이지 복원',
   'page.version.restore': '버전 복원',
+  'page.restrict': '페이지 제한 변경',
   'attachment.upload': '첨부 올리기',
   'attachment.download': '첨부 받기',
   'attachment.delete': '첨부 삭제',

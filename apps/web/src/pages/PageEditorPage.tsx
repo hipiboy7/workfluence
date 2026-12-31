@@ -290,6 +290,31 @@ function PageEditorScreen() {
       </Page>
     );
   }
+  // 주소로 열었는데 고칠 수 없다 — 편집기를 그리지 않으므로 실시간 연결도 열지 않는다. 까닭과 보기로 가는 길을 준다 (P23 E절)
+  if (page && !page.access.canWrite) {
+    return (
+      <>
+        <SideSlot>
+          <SpaceSideNav spaceId={page.spaceId} currentPageId={id} />
+        </SideSlot>
+        <Page width="read">
+          <PageHeader
+            title={HEADING}
+            actions={
+              <Link className="btn" to={`/pages/${id}`}>
+                보기로
+              </Link>
+            }
+          />
+          <Notice kind="warning">
+            {page.restriction !== 'none' && page.access.canComment
+              ? '이 페이지는 편집이 제한되어 있다 — 고칠 수 있는 사람으로 고르지 않았다.'
+              : '이 공간에 쓸 수 없어 이 페이지를 고칠 수 없다.'}
+          </Notice>
+        </Page>
+      </>
+    );
+  }
   if (!page || !doc || collab === null) {
     return (
       <>

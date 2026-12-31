@@ -20,6 +20,7 @@ import { LabelsModule } from './labels/labels.module';
 import { ApiTokensModule } from './api-tokens/api-tokens.module';
 import { LlmModule } from './llm/llm.module';
 import { TemplatesModule } from './templates/templates.module';
+import { PageAccessModule } from './pages/page-access.module';
 import { PagesModule } from './pages/pages.module';
 import { SearchModule } from './search/search.module';
 import { SettingsModule } from './settings/settings.module';
@@ -62,6 +63,8 @@ function resolveWebDist(): string {
     AuthModule,
     // SpacesModule은 @Global — PagesService와 승인 시 개인 스페이스 생성이 쓴다
     SpacesModule,
+    // PageAccessModule은 @Global — 페이지 id를 받는 모든 모듈이 여기로 판정한다 (P23 D.1)
+    PageAccessModule,
     PagesModule,
     SearchModule,
     // SettingsModule은 @Global — 정책값을 쓰는 모든 모듈이 읽는다

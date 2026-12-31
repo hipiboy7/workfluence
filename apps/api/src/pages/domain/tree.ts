@@ -46,6 +46,23 @@ export function checkMove(args: MoveArgs): MoveCheck {
 export type SiblingSlot = { id: string; position: number };
 
 /**
+ * **보이는 형제 가운데 몇 번째 → 모든 형제 가운데 몇 번째** (A등급, P23_설계서_Restrict D.4-3).
+ *
+ * 화면은 자기에게 보이는 형제만 세어 번호를 보내는데, 서버의 형제에는 그 사람에게 가려진 페이지도 있다. 그대로 읽으면 엉뚱한 곳에 놓인다.
+ * `siblings`는 새 부모 아래 모든 형제의 지금 순서이고, 옮기는 페이지는 어느 쪽에서도 세지 않는다(`placeAt`과 같다).
+ *
+ * - 맨 앞이면 모두의 맨 앞, 맨 뒤(보이는 형제 수 이상)면 모두의 맨 뒤다 — "맨 끝"이라고 한 것이 가려진 형제 앞에 놓이지 않게
+ * - 사이면 **앞의 보이는 이웃 바로 뒤**다 — 가려진 형제는 옮긴 것과 뒤의 이웃 사이에 남는다
+ */
+export function indexAmongAll(siblings: readonly string[], visible: ReadonlySet<string>, movedId: string, index: number): number {
+  const rest = siblings.filter((id) => id !== movedId);
+  const shown = rest.filter((id) => visible.has(id));
+  const at = Math.max(0, Math.trunc(index));
+  if (at >= shown.length) return rest.length;
+  return at === 0 ? 0 : rest.indexOf(shown[at - 1]) + 1;
+}
+
+/**
  * **옮긴 페이지의 새 자리** (A등급, P14_설계서_Spaces D.1, FR-1502).
  *
  * `siblings`는 새 부모 아래 형제의 **지금 순서**다(화면과 같은 순서 — 자리, 만든 시각). 옮기는 페이지가 그 안에 있으면(같은 부모 안에서 옮기기)

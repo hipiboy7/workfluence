@@ -170,6 +170,7 @@ export const V1_RESPONSE_DOCS: Record<string, string> = {
   canDelete: '내가 지울 수 있으면 true',
   canRename: '내가 이름을 바꿀 수 있으면 true',
   currentVersionNo: '지금 버전 번호 — 고칠 때 `baseVersionNo`로 보낸다',
+  restriction: '이 페이지에 직접 건 제한 — none(없음)·edit(고칠 사람을 정함)·view(볼 사람과 고칠 사람을 정함). 상위의 view는 하위도 가리지만 여기에는 나오지 않는다. 내가 볼 수 없는 페이지는 응답에 아예 없다',
   versionNo: '버전 번호(1부터)',
   // 버전 비교
   from: '비교의 앞쪽 버전 — 번호·제목·고친 사람·시각',

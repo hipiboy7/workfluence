@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AuditService } from '../audit/audit.service';
 import { auditEvents } from '../db/schema';
 import { SettingsService } from '../settings/settings.service';
+import { PageAccessService } from '../pages/page-access.service';
 import { SpacesService } from '../spaces/spaces.service';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../test/db';
 import { person, teamPage } from '../test/people';
@@ -33,7 +34,7 @@ beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'wf-att-uc-'));
   const env = { WF_STORAGE_PATH: root, WF_UPLOAD_MAX_MB: 20 } as unknown as AppEnv;
   spacesSvc = new SpacesService(db);
-  const svc = new AttachmentsService(db, new LocalDiskStorage(env), new PassThroughScanner(), env, spacesSvc, new SettingsService(db, env));
+  const svc = new AttachmentsService(db, new LocalDiskStorage(env), new PassThroughScanner(), env, new PageAccessService(db, spacesSvc), new SettingsService(db, env));
   uc = new AttachmentUseCases(svc, new AuditService(db), db);
 });
 afterAll(async () => {

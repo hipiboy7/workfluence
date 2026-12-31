@@ -2,8 +2,9 @@ import type { PageSummary, SpaceView } from '@workfluence/shared';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
 import { api } from '../api';
-import { ChevronIcon, PlusIcon } from '../components/icons';
+import { ChevronIcon, LockMark, PlusIcon } from '../components/icons';
 import { flattenTree, type TreeRow } from '../components/pageTree';
+import { treeLockName } from '../components/restrictionText';
 
 /** 트리를 바꾼 화면이 이 이름으로 알린다 — 왼쪽 칸이 그 스페이스의 트리를 다시 받는다(만들기·옮기기·지우기·되살리기 뒤) */
 export const TREE_CHANGED = 'wf:tree-changed';
@@ -105,7 +106,8 @@ export function SpaceSideNav({ spaceId, currentPageId, space, pages }: { spaceId
 /**
  * 페이지 트리 (J.5.11) — `ul` "페이지 트리", 단계마다 `li`의 왼쪽 여백 16px(인라인 — 시험이 단언한다). 줄은 [24px 펼치기 단추 또는 같은 폭의 빈 자리] +
  * 제목 링크라 줄 글이 제목으로 시작하고 첫 링크가 제목이다. 펼치기 단추는 글이 없고 이름과 `aria-expanded`만 둔다. **처음에는 모두 펼친다** —
- * 접은 줄 아래는 보이지 않아 찾을 수 없다. 지금 페이지는 `aria-current="page"`이고 보이도록 스크롤한다
+ * 접은 줄 아래는 보이지 않아 찾을 수 없다. 지금 페이지는 `aria-current="page"`이고 보이도록 스크롤한다. 제한한 줄과 상위의 보기 제한을 물려받은
+ * 줄에는 링크 뒤에 자물쇠를 둔다 (P23 FR-2609)
  */
 export function PageTree({ pages, currentId }: { pages: readonly PageSummary[]; currentId?: string }) {
   const rows = useMemo(() => flattenTree(pages), [pages]);
@@ -136,11 +138,13 @@ export function PageTree({ pages, currentId }: { pages: readonly PageSummary[]; 
     });
   // **트리는 목록 안의 목록이다** — 들여쓰기를 여백으로만 그리면 화면 낭독기가 단계를 읽지 못한다(P14 병합 전 코드 리뷰 13). 안쪽 목록의
   // 기본 들여쓰기(브라우저의 40px)는 없앤다 — 줄의 16px에 더해지면 깊은 페이지가 칸 밖으로 밀린다
-  const branch = (items: readonly TreeRow[]): ReactNode =>
+  // `inherited` — 보기 제한을 건 가장 가까운 상위의 제목. 편집 제한은 물려받지 않는다
+  const branch = (items: readonly TreeRow[], inherited: string | null): ReactNode =>
     items.map((p) => {
       const kids = kidsOf.get(p.id) ?? [];
       const open = !closed.has(p.id);
       const current = p.id === currentId;
+      const lock = treeLockName(p.restriction, inherited);
       return (
         <li key={p.id} style={{ marginLeft: p.depth > 0 ? 16 : 0 }}>
           <div className="tree-row">
@@ -154,15 +158,19 @@ export function PageTree({ pages, currentId }: { pages: readonly PageSummary[]; 
             <Link to={`/pages/${p.id}`} aria-current={current ? 'page' : undefined} ref={current ? currentRef : undefined}>
               {p.title}
             </Link>
+            {lock && <LockMark name={lock} size={13} />}
             <span className="tree-version">v{p.currentVersionNo}</span>
           </div>
-          {kids.length > 0 && open && <ul style={{ paddingLeft: 0 }}>{branch(kids)}</ul>}
+          {kids.length > 0 && open && <ul style={{ paddingLeft: 0 }}>{branch(kids, p.restriction === 'view' ? p.title : inherited)}</ul>}
         </li>
       );
     });
   return (
     <ul className="tree" aria-label="페이지 트리">
-      {branch(rows.filter((r) => r.depth === 0))}
+      {branch(
+        rows.filter((r) => r.depth === 0),
+        null,
+      )}
     </ul>
   );
 }

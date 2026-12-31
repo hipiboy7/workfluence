@@ -1,6 +1,7 @@
 import type { Principal } from '@workfluence/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { pages, users } from '../db/schema';
+import { PageAccessService } from '../pages/page-access.service';
 import { SpacesService } from '../spaces/spaces.service';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../test/db';
 import { LabelsService } from './labels.service';
@@ -27,7 +28,7 @@ const team = (me: Principal) => spacesSvc.create({ name: '팀', kind: 'team', ca
 beforeAll(async () => {
   ({ db } = await openTestDb());
   spacesSvc = new SpacesService(db);
-  svc = new LabelsService(db, spacesSvc);
+  svc = new LabelsService(db, new PageAccessService(db, spacesSvc));
 });
 afterAll(closeTestDb);
 beforeEach(() => resetTables(db));

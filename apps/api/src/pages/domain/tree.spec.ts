@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PAGE_TREE_MAX_DEPTH } from '@workfluence/shared';
 import { PAGE_POSITION_GAP as GAP, PAGE_POSITION_LIMIT } from '@workfluence/shared';
-import { checkMove, placeAt, type TreeNode } from './tree';
+import { checkMove, indexAmongAll, placeAt, type TreeNode } from './tree';
 
 /** A등급 (P2_설계서_Page 0절). 테스트를 먼저 썼다. 조회는 밖에서 하고 여기는 판정만 한다. */
 
@@ -119,5 +119,43 @@ describe('placeAt — 옮긴 페이지의 새 자리 (P14 FR-1502)', () => {
     const siblings = sib(['a', 0], ['b', 1]);
     placeAt(siblings, 'x', 1);
     expect(siblings).toEqual(sib(['a', 0], ['b', 1]));
+  });
+});
+
+describe('보이는 형제의 번호를 모든 형제의 번호로 (P23 D.4-3)', () => {
+  // 순서: a, x(가려짐), b, y(가려짐), c, z(가려짐)
+  const all = ['a', 'x', 'b', 'y', 'c', 'z'];
+  const seen = new Set(['a', 'b', 'c']);
+  /** 놓인 뒤의 순서 */
+  const placed = (index: number, moved = 'm'): string => {
+    const rest = all.filter((id) => id !== moved);
+    rest.splice(indexAmongAll(all, seen, moved, index), 0, moved);
+    return rest.join('');
+  };
+
+  it('맨 앞은 모두의 맨 앞, 맨 뒤는 모두의 맨 뒤다', () => {
+    expect(placed(0)).toBe('maxbycz');
+    expect(placed(3)).toBe('axbyczm');
+    expect(placed(99)).toBe('axbyczm');
+    expect(placed(-2)).toBe('maxbycz');
+  });
+
+  it('**사이면 앞의 보이는 이웃 바로 뒤다** — 그 사람의 화면에서 말한 자리에 놓인다', () => {
+    expect(placed(1)).toBe('amxbycz');
+    expect(placed(2)).toBe('axbmycz');
+    for (let i = 0; i <= 3; i++) expect([...placed(i)].filter((c) => c === 'm' || seen.has(c)).indexOf('m')).toBe(i);
+  });
+
+  it('같은 부모 안에서 옮기면 자기는 세지 않는다', () => {
+    expect(placed(0, 'b')).toBe('baxycz');
+    expect(placed(1, 'b')).toBe('abxycz');
+    expect(placed(2, 'b')).toBe('axyczb');
+  });
+
+  it('모두 보이면 받은 번호 그대로이고, 보이는 형제가 없으면 맨 뒤다', () => {
+    const everyone = new Set(all);
+    for (let i = 0; i <= 6; i++) expect(indexAmongAll(all, everyone, 'm', i)).toBe(i);
+    expect(indexAmongAll(all, new Set(), 'm', 0)).toBe(6);
+    expect(indexAmongAll([], seen, 'm', 0)).toBe(0);
   });
 });

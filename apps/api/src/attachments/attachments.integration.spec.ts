@@ -7,6 +7,7 @@ import { buffer } from 'node:stream/consumers';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { pages, users } from '../db/schema';
+import { PageAccessService } from '../pages/page-access.service';
 import { SpacesService } from '../spaces/spaces.service';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../test/db';
 import { AttachmentsController } from './attachments.module';
@@ -50,7 +51,7 @@ beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'wf-att-'));
   spacesSvc = new SpacesService(db);
   storage = new LocalDiskStorage(env());
-  svc = new AttachmentsService(db, storage, new PassThroughScanner(), env(), spacesSvc, settingsFor());
+  svc = new AttachmentsService(db, storage, new PassThroughScanner(), env(), new PageAccessService(db, spacesSvc), settingsFor());
 });
 afterAll(async () => {
   await closeTestDb();
@@ -107,7 +108,7 @@ describe('업로드 (FR-410~415)', () => {
     const me = await user('me');
     const sp = await team(me);
     const pid = await page(sp.id, me.id);
-    const tiny = new AttachmentsService(db, storage, new PassThroughScanner(), env(1), spacesSvc, settingsFor(1));
+    const tiny = new AttachmentsService(db, storage, new PassThroughScanner(), env(1), new PageAccessService(db, spacesSvc), settingsFor(1));
     // 상한 1MB에 2MB를 올린다. 앞은 %PDF- 서명이라 내용 검사는 통과하고 크기에서 걸린다
     const big = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(2 * 1024 * 1024, 0x20)]);
     await expect(tiny.upload(pid, file({ buffer: big }), me)).rejects.toMatchObject({ status: 413 });
@@ -147,7 +148,7 @@ describe('업로드 (FR-410~415)', () => {
     const sp = await team(me);
     const pid = await page(sp.id, me.id);
     const reject: AttachmentScanner = { scan: async () => ({ ok: false, reason: 'EICAR-Test' }) };
-    const scanned = new AttachmentsService(db, storage, reject, env(), spacesSvc, settingsFor());
+    const scanned = new AttachmentsService(db, storage, reject, env(), new PageAccessService(db, spacesSvc), settingsFor());
     await expect(scanned.upload(pid, file(), me)).rejects.toThrow(/EICAR-Test/);
     expect(await svc.list(pid, me)).toHaveLength(0);
   });
@@ -195,7 +196,7 @@ describe('권한 (FR-416)', () => {
     const pid = await page(sp.id, me.id);
     const view = await svc.upload(pid, file(), me);
     await db.update(pages).set({ deletedAt: new Date() }).where(eqId(pid));
-    await expect(svc.download(view.id, me)).rejects.toThrow(/페이지를 찾을 수 없다/);
+    await expect(svc.download(view.id, me)).rejects.toThrow(/첨부를 찾을 수 없다/);
   });
 });
 

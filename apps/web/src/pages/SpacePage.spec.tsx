@@ -49,6 +49,7 @@ const page = (id: string, title: string, parentId: string | null, position: numb
   title,
   position,
   currentVersionNo: 1,
+  restriction: 'none',
   updatedAt: '2026-09-27T00:00:00.000Z',
 });
 const tree = [page('p1', '회의록', null, 0), page('p2', '규정', null, 1), page('p11', '9월 회의', 'p1', 0)];

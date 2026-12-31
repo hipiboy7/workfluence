@@ -3,14 +3,16 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { v1CreatePageDto, v1ExportQuery, v1MovePageDto, v1PageQuery, v1PageTreeQuery, v1UpdatePageDto } from '@workfluence/shared';
 import { ZodPipe } from '../common/zod.pipe';
+import { RevocationBus } from '../common/revocation.bus';
 import { AuditService } from '../audit/audit.service';
 import { auditEvents, pages } from '../db/schema';
-import { InAppChannel, NotificationsService } from '../notifications/notifications.service';
+import { PageAccessService } from '../pages/page-access.service';
 import { PagesService } from '../pages/pages.service';
 import { PageUseCases } from '../pages/pages.usecases';
 import { SpacesService } from '../spaces/spaces.service';
 import { NO_IMAGES } from '../test/images';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../test/db';
+import { testNotifications } from '../test/notifications';
 import { person, userLookup } from '../test/people';
 import { V1PagesController } from './v1-pages.controller';
 
@@ -31,9 +33,9 @@ const rows = (action: string) => db.select().from(auditEvents).where(eq(auditEve
 beforeAll(async () => {
   ({ db } = await openTestDb());
   spacesSvc = new SpacesService(db);
-  const pagesSvc = new PagesService(db, spacesSvc, new NotificationsService(db, new InAppChannel()));
-  const uc = new PageUseCases(pagesSvc, new AuditService(db), {} as never, { notify } as never, spacesSvc, db, NO_IMAGES);
-  ctrl = new V1PagesController(pagesSvc, uc, spacesSvc, live, userLookup(db));
+  const pagesSvc = new PagesService(db, spacesSvc, new PageAccessService(db, spacesSvc), testNotifications(db));
+  const uc = new PageUseCases(pagesSvc, new AuditService(db), {} as never, { notify } as never, new PageAccessService(db, spacesSvc), db, NO_IMAGES, new RevocationBus());
+  ctrl = new V1PagesController(pagesSvc, uc, spacesSvc, new PageAccessService(db, spacesSvc), live, userLookup(db));
 });
 afterAll(closeTestDb);
 beforeEach(async () => {

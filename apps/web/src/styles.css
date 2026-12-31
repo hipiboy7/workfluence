@@ -684,7 +684,14 @@ article.doc-main::before { content: ''; position: absolute; inset: -16px -24px -
 .doc-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 32px; margin: 0 0 14px; }
 .doc-primary-actions { gap: 4px; }
 .more-trigger { width: 32px; padding: 0; }
-.doc-main > h1 { font-size: 28px; line-height: 36px; letter-spacing: -0.02em; margin: 0 0 10px; }
+.doc-title { display: flex; align-items: flex-start; gap: 8px; }
+.doc-title > h1 { min-width: 0; overflow-wrap: anywhere; font-size: 28px; line-height: 36px; letter-spacing: -0.02em; margin: 0 0 10px; }
+/* 제한 자물쇠 (P23 FR-2609) — 제목 줄에서는 첫 줄 높이(36px)의 가운데 */
+.lock-mark { flex: none; display: inline-flex; align-items: center; color: var(--muted); }
+.doc-title > .lock-mark { height: 36px; }
+.tree-row > .lock-mark { padding-right: 6px; }
+.tree-row:is(:hover, :has(> a[aria-current='page'])) > .lock-mark { color: var(--text); }
+.doc-inherited { color: var(--muted); font-size: 13px; margin: -4px 0 8px; }
 .doc-meta-b { color: var(--muted); font-size: 13px; margin: 0 0 24px; padding: 0 0 16px; border-bottom: 1px solid var(--border); }
 .chip button.sm { height: 24px; }
 .read-box { max-width: var(--w-read); margin: 0 0 24px; }
@@ -933,6 +940,16 @@ dialog.confirm[open] { animation: rise 0.18s ease; }
 dialog.confirm::backdrop { background: var(--overlay); }
 dialog.confirm h2 { font-size: 17px; line-height: 25px; font-weight: 700; margin: 0 0 4px; }
 dialog.confirm > p, dialog.confirm form > p { color: var(--muted); }
+/* 페이지 제한 대화상자 (P23 E절) — Crew가 많으면 사람 목록만 스크롤한다 */
+dialog.restrict { max-height: calc(100vh - 32px); overflow: auto; }
+dialog.restrict h2 { margin-bottom: 12px; }
+.restrict-level { margin: 0 0 8px; }
+.restrict-level .field-help { margin: 2px 0 0 22px; }
+.restrict-people { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; }
+.restrict-people li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 12px; }
+.restrict-people li + li { border-top: 1px solid var(--border); }
+.restrict-name { min-width: 0; overflow-wrap: anywhere; }
+.restrict-people select { flex: none; width: 140px; }
 dialog.confirm .form-actions { justify-content: flex-end; margin-top: 14px; }
 
 /* ---------- 15. 버전 비교 ---------- */

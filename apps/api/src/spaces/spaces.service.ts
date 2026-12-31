@@ -17,7 +17,7 @@ import { randomInt } from 'node:crypto';
 import { containsPattern } from '../common/like';
 import { DB, type Db } from '../db/db.module';
 import { byName } from '../db/order';
-import { spaceCategories, spaceMembers, spaces, users, type SpaceRow } from '../db/schema';
+import { pageRestrictions, pages, spaceCategories, spaceMembers, spaces, users, type SpaceRow } from '../db/schema';
 
 /**
  * 스페이스 (P2_설계서_Page 2절). B등급 — 실제 PostgreSQL로 통합 테스트한다.
@@ -97,6 +97,28 @@ export class SpacesService {
     const [{ n }] = await tx.select({ n: count() }).from(spaceMembers).where(eq(spaceMembers.spaceId, spaceId));
     const membership = (mine?.role as SpaceMemberRole | undefined) ?? null;
     return { space, membership, memberCount: n, access: spaceAccess(principal, asSpaceLike(space), membership, n) };
+  }
+
+  /** 여러 사람의 판정을 한 번에 (P23 D.1 — 멘션 받는 사람). 사람마다 `context`를 부르면 질의가 사람 수만큼 는다. 없거나 지운 스페이스면 `null` */
+  async accessFor(spaceId: string, principals: readonly Principal[], tx: Db = this.db): Promise<{ kind: SpaceView['kind']; access: Map<string, SpaceAccess> } | null> {
+    const row = await tx.query.spaces.findFirst({ where: and(eq(spaces.id, spaceId), isNull(spaces.deletedAt)) });
+    if (!row) return null;
+    const members = await tx.query.spaceMembers.findMany({ where: eq(spaceMembers.spaceId, spaceId) });
+    const roleOf = new Map(members.map((m) => [m.userId, m.role as SpaceMemberRole]));
+    const space = asSpaceLike(row);
+    return { kind: space.kind, access: new Map(principals.map((p) => [p.id, spaceAccess(p, space, roleOf.get(p.id) ?? null, members.length)])) };
+  }
+
+  /**
+   * **공간 행을 잠근다** — Crew 변경·상태 바꾸기와 줄을 선다. `FOR NO KEY UPDATE`인 까닭은 `manageMembers`에 있다. 트랜잭션 안에서 부르고, 부른 쪽이
+   * 잠근 뒤 다시 판정한다. 페이지 제한(P23 D.2)은 트리 잠금을 먼저 잡고 이것을 잡는다 — Crew 변경은 트리 잠금을 잡지 않아 서로 물리지 않는다
+   */
+  async lockRow(spaceId: string, tx: Db): Promise<void> {
+    await tx
+      .select({ id: spaces.id })
+      .from(spaces)
+      .where(and(eq(spaces.id, spaceId), isNull(spaces.deletedAt)))
+      .for('no key update');
   }
 
   async assertWrite(spaceId: string, principal: Principal, tx: Db = this.db): Promise<SpaceContext> {
@@ -427,11 +449,7 @@ export class SpacesService {
   private async manageMembers(spaceId: string, principal: Principal, tx: Db, write: (tx: Db) => Promise<void>): Promise<void> {
     await this.assertManage(spaceId, principal, tx);
     await tx.transaction(async (t) => {
-      await t
-        .select({ id: spaces.id })
-        .from(spaces)
-        .where(and(eq(spaces.id, spaceId), isNull(spaces.deletedAt)))
-        .for('no key update');
+      await this.lockRow(spaceId, t);
       await this.assertManage(spaceId, principal, t);
       await write(t);
     });
@@ -474,7 +492,12 @@ export class SpacesService {
     });
   }
 
-  async removeMember(spaceId: string, userId: string, principal: Principal, tx: Db = this.db): Promise<void> {
+  /**
+   * Crew에서 뺀다. **그 공간의 페이지 제한 목록에서도 뺀다**(휴지통의 페이지까지) — 남겨 두면 다시 들어왔을 때 옛 권한이 조용히 살아난다
+   * (P23 A.1-5). 목록에서 뺀 페이지를 돌려준다 — 감사가 적는다. 공간 행을 잠근 채라 그 사이 거는 제한은 뺀 뒤의 Crew를 본다
+   */
+  async removeMember(spaceId: string, userId: string, principal: Principal, tx: Db = this.db): Promise<{ restrictedPages: string[] }> {
+    let restrictedPages: string[] = [];
     await this.manageMembers(spaceId, principal, tx, async (t) => {
       await this.assertNotLastOwner(spaceId, userId, t);
       const r = await t
@@ -482,6 +505,14 @@ export class SpacesService {
         .where(and(eq(spaceMembers.spaceId, spaceId), eq(spaceMembers.userId, userId)))
         .returning();
       if (!r.length) throw new NotFoundException('Crew에 없는 사용자다');
+      const gone = await t
+        .delete(pageRestrictions)
+        .where(
+          and(eq(pageRestrictions.userId, userId), inArray(pageRestrictions.pageId, t.select({ id: pages.id }).from(pages).where(eq(pages.spaceId, spaceId)))),
+        )
+        .returning({ pageId: pageRestrictions.pageId });
+      restrictedPages = gone.map((g) => g.pageId);
     });
+    return { restrictedPages };
   }
 }

@@ -16,6 +16,7 @@
  * 5. 표 열 수                 헤더와 각 행의 열 수가 같은가
  * 6. 셸 스크립트 실행 권한     deploy/*.sh가 존재하고 실행 가능한가
  * 7. 로그 event 코드           `LOG_EVENTS`의 모든 코드가 장애대응가이드에 있는가 (P11 FR-1218) — 코드를 더하고 가이드를 잊지 않게
+ * 8. 병합 충돌 표시            저장소가 추적하는 글 파일에 충돌 표시가 남아 있지 않은가 (T-105)
  *
  * 사용법
  * -----
@@ -25,7 +26,7 @@
  * 종료 코드: 0 이상 없음 / 1 위반 있음
  */
 import { BACKGROUND_POLL_PATH, LOG_EVENTS } from '@workfluence/shared';
-import { execSync } from 'node:child_process';
+import { execSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -315,6 +316,23 @@ function checkLogEvents(findings: Finding[]): void {
   }
 }
 
+/**
+ * 8. **병합 충돌 표시가 남은 채 커밋되지 않게 한다** (T-105). 문서의 충돌 표시는 린트도 형 검사도 시험도 보지 않아 초록인 채 push됐다. 문서만이 아니라
+ * 추적하는 글 파일 전부를 본다(`-I`가 이진 파일을 뺀다). 가운데 표시(`=======`)는 마크다운 제목의 밑줄이기도 해서 보지 않는다 — 앞뒤 표시면 충분하다
+ */
+function checkConflictMarkers(findings: Finding[]): void {
+  const r = spawnSync('git', ['-c', 'core.quotepath=false', 'grep', '-nIE', '^(<{7}|>{7}) '], { cwd: ROOT, encoding: 'utf8' });
+  // 0 찾음 · 1 없음. 그 밖은 검사하지 못한 것이다 — 통과로 치지 않는다
+  if (r.status !== 0 && r.status !== 1) {
+    findings.push({ file: '(저장소)', line: 0, kind: '충돌 표시를 검사하지 못함', detail: r.stderr || String(r.error) });
+    return;
+  }
+  for (const hit of r.stdout.split(/\r?\n/).filter(Boolean)) {
+    const m = /^(.+?):(\d+):(.*)$/.exec(hit);
+    findings.push({ file: m?.[1] ?? hit, line: Number(m?.[2] ?? 0), kind: '병합 충돌 표시', detail: m?.[3] ?? hit });
+  }
+}
+
 function main(): void {
   const argPath = process.argv.indexOf('--path');
   const scripts = packageScripts();
@@ -339,6 +357,7 @@ function main(): void {
     checkBackgroundPoll(findings);
     checkCaseCollisions(findings);
     checkLogEvents(findings);
+    checkConflictMarkers(findings);
   }
 
   if (findings.length === 0) {

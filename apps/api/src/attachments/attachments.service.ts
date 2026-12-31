@@ -1,13 +1,13 @@
-import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, PayloadTooLargeException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, NotFoundException, PayloadTooLargeException } from '@nestjs/common';
 import { attachmentIdOf, type AttachmentView, type Principal } from '@workfluence/shared';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import type { Readable } from 'node:stream';
 import { APP_ENV, type AppEnvToken } from '../config/config.module';
 import { DB, type Db } from '../db/db.module';
-import { attachments, pages, users, type AttachmentRow, type PageRow } from '../db/schema';
+import { attachments, users, type AttachmentRow } from '../db/schema';
+import { PageAccessService } from '../pages/page-access.service';
 import { SettingsService } from '../settings/settings.service';
-import { SpacesService } from '../spaces/spaces.service';
 import { checkSignature } from './domain/signature';
 import { canonicalMime, checkUpload, extensionOf, isImageMime, mbToBytes } from './domain/upload';
 import { SCANNER, STORAGE, type AttachmentScanner, type StorageProvider } from './storage/storage.provider';
@@ -15,11 +15,15 @@ import { SCANNER, STORAGE, type AttachmentScanner, type StorageProvider } from '
 /** multer가 넘기는 것 중 우리가 쓰는 것만. `@types/multer`를 의존성으로 들이지 않으려고 여기서 좁게 적는다 */
 export type UploadedFileLike = { originalname: string; mimetype: string; size: number; buffer: Buffer };
 
+/** 없는 첨부와, 볼 수 없는 페이지의 첨부가 함께 쓰는 말 (P23 FR-2602) */
+const NOT_FOUND = '첨부를 찾을 수 없다';
+
 /**
  * 첨부 (P3_설계서_Content 3절, FR-410~419).
  *
  * 판정은 A등급 `domain/upload.ts`가, 저장은 `StorageProvider`가 한다. 여기 있는 것은
- * **두 가지를 잇는 절차와 권한**뿐이다 (CLAUDE.md 2절 SRP).
+ * **두 가지를 잇는 절차와 권한**뿐이다 (CLAUDE.md 2절 SRP). 권한은 첨부가 매달린 페이지의 것이다 — **지운 페이지는 없는 것으로
+ * 본다** (FR-427, `PageAccessService`).
  */
 @Injectable()
 export class AttachmentsService {
@@ -28,19 +32,9 @@ export class AttachmentsService {
     @Inject(STORAGE) private readonly storage: StorageProvider,
     @Inject(SCANNER) private readonly scanner: AttachmentScanner,
     @Inject(APP_ENV) private readonly env: AppEnvToken,
-    private readonly spaces: SpacesService,
+    private readonly access: PageAccessService,
     private readonly settings: SettingsService,
   ) {}
-
-  /**
-   * 첨부가 매달린 페이지. **지워진 페이지는 없는 것으로 본다** (FR-427) —
-   * 페이지를 지우면 첨부·댓글도 함께 보이지 않아야 한다.
-   */
-  private async page(pageId: string, tx: Db): Promise<PageRow> {
-    const row = await tx.query.pages.findFirst({ where: and(eq(pages.id, pageId), isNull(pages.deletedAt)) });
-    if (!row) throw new NotFoundException('페이지를 찾을 수 없다');
-    return row;
-  }
 
   private async view(row: AttachmentRow, tx: Db): Promise<AttachmentView> {
     const who = await tx.query.users.findFirst({ where: eq(users.id, row.uploadedBy) });
@@ -57,8 +51,7 @@ export class AttachmentsService {
   }
 
   async list(pageId: string, principal: Principal, tx: Db = this.db): Promise<AttachmentView[]> {
-    const page = await this.page(pageId, tx);
-    await this.spaces.context(page.spaceId, principal, tx); // 읽을 수 없으면 404
+    await this.access.context(pageId, principal, tx); // 읽을 수 없으면 404
     const rows = await tx.query.attachments.findMany({
       where: and(eq(attachments.pageId, pageId), isNull(attachments.deletedAt)),
       orderBy: desc(attachments.createdAt),
@@ -67,8 +60,8 @@ export class AttachmentsService {
   }
 
   async upload(pageId: string, file: UploadedFileLike, principal: Principal, tx: Db = this.db): Promise<AttachmentView> {
-    const page = await this.page(pageId, tx);
-    await this.spaces.assertWrite(page.spaceId, principal, tx);
+    const judge = (t: Db) => this.access.assertWrite(pageId, principal, t);
+    await judge(tx);
 
     // **정책값을 읽는다** — 관리자가 화면에서 바꾸면 재기동 없이 다음 요청부터 먹는다 (FR-523).
     // 환경변수는 이 기계의 천장이고, 그 아래에서 운영이 조절한다
@@ -99,20 +92,23 @@ export class AttachmentsService {
     const sha256 = createHash('sha256').update(file.buffer).digest('hex');
     if (!(await this.storage.has(sha256))) await this.storage.put(sha256, file.buffer);
 
-    const [row] = await tx
-      .insert(attachments)
-      // **선언한 형식이 아니라 우리가 도출한 형식을 저장한다** — 이 값이 다운로드 응답 헤더가 된다
-      .values({ pageId, sha256, filename: file.originalname, mime: canonicalMime(file.originalname), size: file.size, uploadedBy: principal.id })
-      .returning();
-    return this.view(row, tx);
+    // **검사하고 파일을 쓰는 사이 제한이 걸렸을 수 있다** — 행을 쓰기 직전에 다시 본다 (P23 D.2). 파일을 쓰는 동안은 페이지 행을 쥐지 않는다. 막혀도 쓴
+    // 파일은 지우지 않는다 — 내용 해시로 한 벌이라 남의 첨부일 수 있다. 행을 넣다 실패한 때와 같이 가리키는 행 없이 남고, 받을 길은 없다
+    return this.access.locked(pageId, tx, judge, async (_, t) => {
+      const [row] = await t
+        .insert(attachments)
+        // **선언한 형식이 아니라 우리가 도출한 형식을 저장한다** — 이 값이 다운로드 응답 헤더가 된다
+        .values({ pageId, sha256, filename: file.originalname, mime: canonicalMime(file.originalname), size: file.size, uploadedBy: principal.id })
+        .returning();
+      return this.view(row, t);
+    });
   }
 
-  /** 읽을 수 있는 첨부. 권한은 그 첨부가 달린 페이지의 스페이스 판정을 따른다 (FR-416) — 못 읽으면 404 */
+  /** 읽을 수 있는 첨부. 권한은 그 첨부가 달린 페이지의 판정을 따른다 (FR-416) — 못 읽으면 404 */
   private async readable(id: string, principal: Principal, tx: Db): Promise<AttachmentRow> {
     const row = await tx.query.attachments.findFirst({ where: and(eq(attachments.id, id), isNull(attachments.deletedAt)) });
-    if (!row) throw new NotFoundException('첨부를 찾을 수 없다');
-    const page = await this.page(row.pageId, tx);
-    await this.spaces.context(page.spaceId, principal, tx);
+    if (!row) throw new NotFoundException(NOT_FOUND);
+    await this.access.context(row.pageId, principal, tx, 'live', NOT_FOUND);
     return row;
   }
 
@@ -165,13 +161,12 @@ export class AttachmentsService {
    */
   async remove(id: string, principal: Principal, tx: Db = this.db): Promise<AttachmentRow> {
     const row = await tx.query.attachments.findFirst({ where: and(eq(attachments.id, id), isNull(attachments.deletedAt)) });
-    if (!row) throw new NotFoundException('첨부를 찾을 수 없다');
-    const page = await this.page(row.pageId, tx);
+    if (!row) throw new NotFoundException(NOT_FOUND);
     // **중지된 스페이스에서는 올린 사람도 지우지 못한다.** `spaceAccess`가 "중지 상태: 누구도
     // 쓰기 불가"로 판정하는데 여기서 작성자만 빠져나가면 판정이 두 벌이 된다 (P3 자체 점검 #4)
-    const ctx = await this.spaces.assertWrite(page.spaceId, principal, tx);
-    if (!ctx.access.canWrite && row.uploadedBy !== principal.id) throw new ForbiddenException('이 첨부를 지울 권한이 없다');
-    await tx.update(attachments).set({ deletedAt: new Date() }).where(eq(attachments.id, id));
+    const judge = (t: Db) => this.access.assertWrite(row.pageId, principal, t, 'live', NOT_FOUND);
+    await judge(tx);
+    await this.access.locked(row.pageId, tx, judge, (_, t) => t.update(attachments).set({ deletedAt: new Date() }).where(eq(attachments.id, id)));
     return row;
   }
 }

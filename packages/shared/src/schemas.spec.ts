@@ -22,6 +22,7 @@ import {
   llmAskDto,
   loginDto,
   movePageDto,
+  pageRestrictionDto,
   parseId,
   updateTemplateDto,
   recoverPasswordDto,
@@ -162,6 +163,21 @@ describe('페이지·검색 DTO', () => {
     expect(updatePageDto.safeParse({ title: 't', content: emptyDocument(), baseVersionNo: 3 }).success).toBe(true);
     expect(updatePageDto.safeParse({ title: 't', content: emptyDocument(), baseVersionNo: 0 }).success).toBe(false);
     expect(updatePageDto.safeParse({ title: 't', content: emptyDocument() }).success).toBe(false);
+  });
+
+  it('pageRestrictionDto: 단계 셋, 사람은 100명까지, 같은 사람은 한 번만 — 대문자 id는 소문자로 (P23 D.2)', () => {
+    expect(pageRestrictionDto.parse({ level: 'none' })).toEqual({ level: 'none', people: [] });
+    expect(pageRestrictionDto.parse({ level: 'view', people: [{ userId: uuid.toUpperCase(), canEdit: false }] }).people).toEqual([{ userId: uuid, canEdit: false }]);
+    expect(pageRestrictionDto.safeParse({ level: 'read', people: [] }).success).toBe(false);
+    // 대소문자만 다른 같은 사람도 겹친 것이다
+    expect(pageRestrictionDto.safeParse({ level: 'view', people: [{ userId: uuid, canEdit: true }, { userId: uuid.toUpperCase(), canEdit: false }] }).success).toBe(false);
+    const many = (n: number) => Array.from({ length: n }, (_, i) => ({ userId: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, canEdit: true }));
+    expect(pageRestrictionDto.safeParse({ level: 'edit', people: many(100) }).success).toBe(true);
+    const over = pageRestrictionDto.safeParse({ level: 'edit', people: many(101) });
+    expect(over.error?.issues[0]?.message).toBe('제한 목록은 거는 사람까지 100명이다');
+    // 화면이 본 제한 — 없어도 되고, 있으면 단계와 목록이 모두 있어야 한다
+    expect(pageRestrictionDto.parse({ level: 'none', expected: { level: 'view', people: many(1) } }).expected).toEqual({ level: 'view', people: many(1) });
+    expect(pageRestrictionDto.safeParse({ level: 'none', expected: { level: 'view' } }).success).toBe(false);
   });
 
   it('movePageDto / searchQueryDto', () => {

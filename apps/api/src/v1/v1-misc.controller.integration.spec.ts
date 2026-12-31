@@ -4,13 +4,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { v1PageQuery, v1TemplateDto, v1TemplateUpdateDto } from '@workfluence/shared';
 import { AuditService } from '../audit/audit.service';
 import { auditEvents, notifications, pages, spaces } from '../db/schema';
-import { InAppChannel, NotificationsService } from '../notifications/notifications.service';
+import { PageAccessService } from '../pages/page-access.service';
 import { SpacesService } from '../spaces/spaces.service';
 import { TemplatesService } from '../templates/templates.service';
 import { TemplateUseCases } from '../templates/templates.usecases';
 import { TrashService } from '../trash/trash.service';
 import { TrashUseCases } from '../trash/trash.usecases';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../test/db';
+import { testNotifications } from '../test/notifications';
 import { person } from '../test/people';
 import { V1NotificationsController, V1TemplatesController, V1TrashController } from './v1-misc.controller';
 
@@ -33,8 +34,8 @@ beforeAll(async () => {
   spacesSvc = new SpacesService(db);
   const audit = new AuditService(db);
   templates = new V1TemplatesController(new TemplatesService(db), new TemplateUseCases(new TemplatesService(db), audit, db));
-  trash = new V1TrashController(new TrashService(db, spacesSvc), new TrashUseCases(new TrashService(db, spacesSvc), audit, db));
-  notes = new V1NotificationsController(new NotificationsService(db, new InAppChannel()));
+  trash = new V1TrashController(new TrashService(db, new PageAccessService(db, spacesSvc)), new TrashUseCases(new TrashService(db, new PageAccessService(db, spacesSvc)), audit, db));
+  notes = new V1NotificationsController(testNotifications(db));
 });
 afterAll(closeTestDb);
 beforeEach(() => resetTables(db));
@@ -91,7 +92,7 @@ describe('휴지통', () => {
     const { page } = await trashed(me);
     const list = await trash.pages({ limit: 100 }, me);
     expect(list.items.map((x) => x.id)).toEqual([page.id]);
-    await expect(trash.restorePage(page.id, me, req)).resolves.toEqual({ ok: true, movedToRoot: false });
+    await expect(trash.restorePage(page.id, me, req)).resolves.toEqual({ ok: true, movedToRoot: false, restrictionCarried: false });
     expect((await trash.pages({ limit: 100 }, me)).items).toEqual([]);
     expect((await rows('page.restore.trash'))[0]).toMatchObject({ targetId: page.id, ip: '10.0.0.20' });
   });

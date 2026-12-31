@@ -4,10 +4,10 @@ import { AuditService } from '../audit/audit.service';
 import { RevocationBus } from '../common/revocation.bus';
 import { loadEnv } from '../config/config.module';
 import { auditEvents, spaces, users } from '../db/schema';
-import { InAppChannel, NotificationsService } from '../notifications/notifications.service';
 import { SettingsService } from '../settings/settings.service';
 import { SpacesService } from '../spaces/spaces.service';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../test/db';
+import { testNotifications } from '../test/notifications';
 import { person } from '../test/people';
 import { UserUseCases } from './users.usecases';
 import { UsersService } from './users.service';
@@ -36,7 +36,7 @@ beforeEach(async () => {
   const settings = new SettingsService(db, loadEnv());
   usersSvc = new UsersService(db, settings, bus);
   spacesSvc = new SpacesService(db);
-  uc = new UserUseCases(usersSvc, new AuditService(db), spacesSvc, new NotificationsService(db, new InAppChannel()), bus, db);
+  uc = new UserUseCases(usersSvc, new AuditService(db), spacesSvc, testNotifications(db), bus, db);
 });
 
 describe('만들기·승인 — 개인 스페이스와 같은 트랜잭션 (FR-309)', () => {

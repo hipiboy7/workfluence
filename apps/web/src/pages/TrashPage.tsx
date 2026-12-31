@@ -37,14 +37,14 @@ export function TrashPage() {
   const restorePage = (p: TrashPageView) => {
     setError(null);
     setNotice(null);
-    void api<{ movedToRoot: boolean }>(`/api/trash/pages/${p.id}/restore`, { method: 'POST' })
+    void api<{ movedToRoot: boolean; restrictionCarried: boolean }>(`/api/trash/pages/${p.id}/restore`, { method: 'POST' })
       .then((r) => {
         // 부모가 아직 지워져 있거나 제자리가 깊이 한도를 넘으면 최상위로 올라간다 (FR-512, P14). 말없이 옮기면 찾지 못한다
-        setNotice(
-          r.movedToRoot
-            ? `"${p.title}"을 되살렸다. 제자리로 돌아갈 수 없어(부모가 아직 휴지통에 있거나 ${PAGE_TREE_MAX_DEPTH}단계를 넘는다) 맨 위로 옮겼다.`
-            : `"${p.title}"을 되살렸다.`,
-        );
+        const done = r.movedToRoot
+          ? `"${p.title}"을 되살렸다. 제자리로 돌아갈 수 없어(부모가 아직 휴지통에 있거나 ${PAGE_TREE_MAX_DEPTH}단계를 넘는다) 맨 위로 옮겼다.`
+          : `"${p.title}"을 되살렸다.`;
+        // 물려받던 제한이 사라져 열리지 않게 서버가 옮겨 적었으면 그것도 말한다 (P23 D.4-1, FR-2610)
+        setNotice(r.restrictionCarried ? `${done} 상위 페이지의 제한을 이 페이지에 옮겨 적었다.` : done);
         // 그 스페이스의 트리가 바뀌었다 — 왼쪽 칸이 들고 있는 트리를 다시 받게 알린다 (J.5.11)
         announceTreeChanged(p.spaceId);
         load();

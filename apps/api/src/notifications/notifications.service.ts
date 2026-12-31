@@ -1,20 +1,17 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import {
-  can,
   canManageUser,
   isAdminRole,
-  spaceAccess,
   type DocNode,
   type NotificationKind,
   type NotificationView,
   type Principal,
   type Role,
-  type SpaceLike,
-  type SpaceMemberRole,
 } from '@workfluence/shared';
 import { and, count, desc, eq, inArray, isNull, ne, notInArray, type SQL } from 'drizzle-orm';
 import { DB, type Db } from '../db/db.module';
-import { comments, notifications, pages, spaceMembers, spaces, users, type SpaceRow } from '../db/schema';
+import { comments, notifications, pages, users } from '../db/schema';
+import { PageAccessService } from '../pages/page-access.service';
 import { callerFor, extractMentions } from './domain/mention';
 
 /** 멘션 규칙은 이 모듈의 것이다. 실시간 편집이 문서의 멘션 자리를 찾을 때 이것을 쓴다 (P8 C.2절) */
@@ -79,12 +76,14 @@ export class InAppChannel implements NotificationChannel {
  *
  * **볼 수 없는 사람에게는 만들지 않는다** (FR-502). 알림이 "그런 페이지가 있다"를
  * 알려 주는 통로가 되면 안 된다 — 검색에서 막은 것을 여기서 열어 주는 셈이 된다.
+ * 볼 수 있는가는 **그 페이지의 판정**이다 (P23 FR-2604) — 스페이스를 읽어도 보기 제한에 걸리면 알림도 메일도 가지 않는다.
  */
 @Injectable()
 export class NotificationsService {
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(NOTIFY) private readonly channel: NotificationChannel,
+    private readonly access: PageAccessService,
   ) {}
 
   /**
@@ -96,7 +95,6 @@ export class NotificationsService {
       doc: DocNode;
       pageId: string;
       commentId?: string | null;
-      spaceId: string;
       actorId: string;
       /** 직전 내용. 주면 **새로 생긴 멘션만** 부른다 (코드 리뷰 6) */
       previousDoc?: DocNode | null;
@@ -139,12 +137,7 @@ export class NotificationsService {
     const candidates = mentioned.filter((u) => u.status === 'active' && !resolve(u).skip);
     if (candidates.length === 0) return none;
 
-    const space = await tx.query.spaces.findFirst({ where: and(eq(spaces.id, args.spaceId), isNull(spaces.deletedAt)) });
-    if (!space) return none;
-
-    const members = await tx.query.spaceMembers.findMany({ where: eq(spaceMembers.spaceId, args.spaceId) });
-    const n = members.length; // 같은 것을 두 번 세지 않는다
-    const like = { ...space, kind: space.kind as SpaceRow['kind'] & ('personal' | 'team'), status: space.status as 'active' | 'suspended' };
+    const readers = await this.access.readersAmong(args.pageId, candidates.map((u): Principal => ({ id: u.id, role: u.role as Role })), tx);
 
     // 부른 사람의 이름은 **메일에만** 쓴다. 실시간 편집일 때만 찾는다 — REST·댓글은 호출부가 안다
     const callerIds = occurrences ? [...new Set(candidates.map((u) => resolve(u).caller).filter((x): x is string => x !== null))] : [];
@@ -154,10 +147,7 @@ export class NotificationsService {
     const drafts: NotificationDraft[] = [];
     const recipients: MentionOutcome['recipients'] = [];
     for (const u of candidates) {
-      const principal: Principal = { id: u.id, role: u.role as Role };
-      const membership = (members.find((m) => m.userId === u.id)?.role as SpaceMemberRole | undefined) ?? null;
-      // 판정은 `shared`의 한 함수가 한다 — 여기서 다시 구현하면 검색·목록과 어긋난다
-      if (!spaceAccess(principal, { kind: like.kind, status: like.status, createdBy: space.createdBy }, membership, n).canRead) continue;
+      if (!readers.has(u.id)) continue;
       const { caller } = resolve(u);
       drafts.push({ userId: u.id, kind: 'mention', pageId: args.pageId, commentId: args.commentId ?? null, actorId: caller });
       if (u.email) recipients.push({ email: u.email, displayName: u.displayName, calledBy: nameOf(caller), calledById: occurrences ? caller : null });
@@ -263,12 +253,11 @@ export class NotificationsService {
   /**
    * 자기 것만 본다 (FR-508). 남의 알림을 조회할 경로 자체를 두지 않는다.
    *
-   * **제목은 지금 볼 수 있을 때만 준다.** 만들 때 권한을 봤어도 그 뒤 Crew에서 빠질 수
-   * 있고, 그 사이 제목이 바뀌면 **최신 제목이 계속 흘러나간다.** 알림 행은 남기되
-   * (FR-506) 제목만 가린다 — 판정은 검색·휴지통과 같은 조건이다.
+   * **제목은 지금 볼 수 있을 때만 준다.** 만들 때 권한을 봤어도 그 뒤 Crew에서 빠지거나 그 페이지에 보기 제한이 걸릴 수
+   * 있고(P23 FR-2603), 그 사이 제목이 바뀌면 **최신 제목이 계속 흘러나간다.** 알림 행은 남기되
+   * (FR-506) 제목만 가린다 — 판정은 검색과 같은 조각이다(`readableAmong`). 지운 페이지·스페이스의 것도 거기서 빠진다.
    */
   async list(principal: Principal, limit: number, tx: Db = this.db): Promise<NotificationView[]> {
-    const isAdmin = can(principal, 'space.manage');
     const rows = await tx
       .select({
         id: notifications.id,
@@ -280,27 +269,19 @@ export class NotificationsService {
         actorName: users.displayName,
         actorUsername: users.username,
         pageTitle: pages.title,
-        pageDeletedAt: pages.deletedAt,
-        // 대상이 살아 있는지는 **페이지만으로 판단할 수 없다** (자체 점검 9).
-        // 댓글이 지워졌거나 스페이스가 통째로 지워졌으면 링크는 갈 곳이 없다
+        // 페이지가 살아 있어도 댓글이 지워졌으면 링크는 갈 곳이 없다 (자체 점검 9)
         commentDeletedAt: comments.deletedAt,
-        spaceDeletedAt: spaces.deletedAt,
-        spaceKind: spaces.kind,
-        spaceStatus: spaces.status,
-        spaceCreatedBy: spaces.createdBy,
-        myMembership: spaceMembers.role,
       })
       .from(notifications)
       // **`leftJoin`이다.** 부른 사람을 모르는 알림(`actor_id` NULL)이 있다 (P8 FR-901) —
       // `innerJoin`이면 그 알림이 **목록에서 조용히 사라진다**
       .leftJoin(users, eq(users.id, notifications.actorId))
       .leftJoin(pages, eq(pages.id, notifications.pageId))
-      .leftJoin(spaces, eq(spaces.id, pages.spaceId))
-      .leftJoin(spaceMembers, and(eq(spaceMembers.spaceId, spaces.id), eq(spaceMembers.userId, principal.id)))
       .leftJoin(comments, eq(comments.id, notifications.commentId))
       .where(and(eq(notifications.userId, principal.id), this.visibleKinds(principal)))
       .orderBy(desc(notifications.createdAt))
       .limit(limit);
+    const readable = await this.access.readableAmong(rows.flatMap((r) => (r.pageId ? [r.pageId] : [])), principal, tx);
 
     return rows.map((r) => ({
       id: r.id,
@@ -311,45 +292,10 @@ export class NotificationsService {
       // 관리자가 사용자 관리에서 그 사람을 찾는 데만 쓴다 — 멘션에는 싣지 않는다 (P17 · P19 email 확인 요청)
       actorUsername: RECOVERY_KINDS.includes(r.kind as NotificationKind) ? r.actorUsername : null,
       // 대상이 지워졌거나 **지금 볼 수 없으면** 제목 대신 그 사실을 준다 (FR-506)
-      pageTitle: this.visibleTitle(r, principal, isAdmin),
+      pageTitle: r.pageId && readable.has(r.pageId) && !r.commentDeletedAt ? r.pageTitle : null,
       readAt: r.readAt?.toISOString() ?? null,
       createdAt: r.createdAt.toISOString(),
     }));
-  }
-
-
-  /**
-   * 제목을 보여 줘도 되는지.
-   *
-   * 지워진 것(페이지·댓글·스페이스)은 물론이고 **지금 그 스페이스를 못 보면** 가린다.
-   * 판정은 `spaceAccess()` 한 곳을 쓴다 — 여기서 다시 구현하면 검색·휴지통과 어긋난다.
-   * `memberCount`는 읽기 판정에 쓰이지 않으므로(팀은 멤버십 유무가, 개인은 생성자가 결정한다)
-   * 알림 목록마다 세지 않는다.
-   */
-  private visibleTitle(
-    r: {
-      pageTitle: string | null;
-      pageDeletedAt: Date | null;
-      commentDeletedAt: Date | null;
-      spaceDeletedAt: Date | null;
-      spaceKind: string | null;
-      spaceStatus: string | null;
-      spaceCreatedBy: string | null;
-      myMembership: string | null;
-    },
-    principal: Principal,
-    isAdmin: boolean,
-  ): string | null {
-    if (!r.pageTitle || r.pageDeletedAt || r.commentDeletedAt || r.spaceDeletedAt) return null;
-    if (isAdmin) return r.pageTitle;
-    if (!r.spaceKind || !r.spaceStatus || !r.spaceCreatedBy) return null;
-    const access = spaceAccess(
-      principal,
-      { kind: r.spaceKind as SpaceLike['kind'], status: r.spaceStatus as SpaceLike['status'], createdBy: r.spaceCreatedBy },
-      (r.myMembership as SpaceMemberRole | null) ?? null,
-      r.myMembership ? 1 : 0,
-    );
-    return access.canRead ? r.pageTitle : null;
   }
 
   async unreadCount(principal: Principal, tx: Db = this.db): Promise<number> {

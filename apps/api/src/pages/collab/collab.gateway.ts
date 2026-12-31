@@ -11,10 +11,10 @@ import { RevocationBus } from '../../common/revocation.bus';
 import { DB, type Db } from '../../db/db.module';
 import { pageRealtime, pageVersions, pages } from '../../db/schema';
 import { SettingsService } from '../../settings/settings.service';
-import { SpacesService } from '../../spaces/spaces.service';
 import { UsersService } from '../../users/users.service';
 import { MentionMailService } from '../../mail/mention-mail.service';
 import { scanMentions, type MentionOutcome } from '../../notifications/notifications.service';
+import { PageAccessService } from '../page-access.service';
 import { PagesService } from '../pages.service';
 import { blockedReason, saveBlockedReason, shouldSaveVersion, type SaveDecision, type SaveTrigger } from '../domain/realtime';
 import { docFromYDoc, mentionSites, yDocFromDoc } from '../domain/ydoc';
@@ -194,6 +194,10 @@ export class CollabGateway implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
   private pingTimer?: NodeJS.Timeout;
   private unsubscribeRevoke?: () => void;
+  private unsubscribeRecheck?: () => void;
+  private unsubscribeRecheckSpace?: () => void;
+  /** 페이지 권한이 바뀌었다는 알림의 수. 붙는 중에 늘었으면 판정이 옛것일 수 있다 (P23 D.4-6) */
+  private recheckSeq = 0;
   /**
    * **떠 있는 뒷일.** 퇴장 저장·유휴 저장·메일은 아무도 기다리지 않는 `void` 호출이다.
    * 그대로 두면 프로세스가 내려갈 때 **진행 중인 저장이 잘린다** — 마지막 몇 초의 편집이
@@ -205,7 +209,7 @@ export class CollabGateway implements OnModuleInit, OnModuleDestroy {
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(APP_ENV) private readonly env: AppEnvToken,
-    private readonly spaces: SpacesService,
+    private readonly access: PageAccessService,
     private readonly users: UsersService,
     private readonly pagesSvc: PagesService,
     private readonly audit: AuditService,
@@ -232,6 +236,8 @@ export class CollabGateway implements OnModuleInit, OnModuleDestroy {
     // **세션을 끊는 동작은 즉시 전달받는다** (FR-805). 주기 재판정만으로는 관리자가
     // 강제 종료를 눌러도 최대 `WF_COLLAB_RECHECK_MS`만큼 그 사람이 계속 쓴다
     this.unsubscribeRevoke = this.revocation.onRevoke((userId, sid) => this.closeFor(userId, '세션 파기', sid));
+    this.unsubscribeRecheck = this.revocation.onRecheckPages((ids) => this.recheckNow(ids));
+    this.unsubscribeRecheckSpace = this.revocation.onRecheckSpace((spaceId) => this.recheckSpaceNow(spaceId));
   }
 
   /** `main.ts`가 부른다. HTTP 서버 하나에 붙어 같은 포트를 쓴다 — nginx 설정이 하나로 끝난다 */
@@ -259,6 +265,8 @@ export class CollabGateway implements OnModuleInit, OnModuleDestroy {
     if (this.timer) clearInterval(this.timer);
     if (this.pingTimer) clearInterval(this.pingTimer);
     this.unsubscribeRevoke?.();
+    this.unsubscribeRecheck?.();
+    this.unsubscribeRecheckSpace?.();
     // **내려가기 전에 남긴다.** 순서를 뒤집으면 마지막 몇 초의 편집이 사라진다
     for (const pageId of [...this.rooms.keys()]) {
       await this.saveIfNeeded(pageId, 'shutdown').catch((e: unknown) => this.log.error(logLine('collab.save_failed', '종료 중 저장 실패', { pageId, trigger: 'shutdown' }, e)));
@@ -313,11 +321,11 @@ export class CollabGateway implements OnModuleInit, OnModuleDestroy {
       if (!user || user.status !== 'active' || user.mustChangePassword) return deny();
       const principal: Principal = { id: user.id, role: user.role as Principal['role'] };
 
-      const page = await this.db.query.pages.findFirst({ where: and(eq(pages.id, pageId), isNull(pages.deletedAt)) });
-      if (!page) return deny();
-      // **쓰기 권한이다.** 읽기만 되는 사람은 실시간 편집에 들어오지 못한다 (FR-703)
-      const ctx = await this.spaces.context(page.spaceId, principal);
-      if (!ctx.access.canWrite) return deny();
+      // **쓰기 권한이다.** 읽기만 되는 사람은 실시간 편집에 들어오지 못한다 (FR-703). 없는 페이지와 볼 수 없는 페이지도 같은 거절이다
+      const recheckSeq = this.recheckSeq;
+      const ctx = await this.access.find(pageId, principal);
+      if (!ctx?.access.canWrite) return deny();
+      const page = ctx.page;
       // **옛 화면은 붙이지 않는다** (P22 H절) — 배포 전에 연 화면의 편집기는 모르는 노드를 문서에서 지우고, 그 삭제가 모두에게 간다. 그 화면은
       // "연결이 끊겼다 — 복사한 뒤 새로고침한다"를 보인다
       if (readEditorSchema(req.url) < DOCUMENT_SCHEMA_VERSION) return deny();
@@ -343,6 +351,8 @@ export class CollabGateway implements OnModuleInit, OnModuleDestroy {
       this.wss.handleUpgrade(req, socket, head, (ws) => {
         release();
         this.join(pageId, joined, ws, principal, user.displayName, sid, page.spaceId, ip);
+        // 판정한 뒤 붙기 전에 권한이 바뀌었으면 그 알림은 이 연결을 보지 못했다 — 다시 본다 (P23 D.4-6)
+        if (recheckSeq !== this.recheckSeq) this.recheckNow([pageId]);
       });
     } catch (e) {
       if (room) room.joining = Math.max(0, room.joining - 1);
@@ -814,6 +824,25 @@ export class CollabGateway implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * 페이지의 권한이 바뀌었다 — **주기를 기다리지 않고** 그 방들의 모두를 다시 본다 (P23 D.4-6, FR-2605). 마지막으로 본 때를 0으로 돌려 두므로, DB가
+   * 흔들려 이번에 못 보면 다음 쓸기(1초)가 다시 본다. 저장 전 변경은 방에 남아 지금처럼 저장된다(D.4-7)
+   */
+  private recheckNow(pageIds: readonly string[]): void {
+    this.recheckSeq += 1;
+    for (const pageId of pageIds) {
+      const room = this.rooms.get(pageId);
+      if (!room?.members.size) continue;
+      for (const m of room.members) m.lastCheckedAt = 0;
+      this.track(this.recheck(pageId, room).catch((e: unknown) => this.log.warn(logLine('collab.recheck_failed', '권한 재판정 실패', { pageId }, e))));
+    }
+  }
+
+  /** Crew가 바뀌었다 — 그 공간의 열린 방을 모두 `recheckNow`로 본다 (P23 D.4-11). 열린 방이 없어도 부른다: 붙는 중인 연결이 다시 보게 */
+  private recheckSpaceNow(spaceId: string): void {
+    this.recheckNow([...this.rooms].filter(([, room]) => [...room.members].some((m) => m.spaceId === spaceId)).map(([pageId]) => pageId));
+  }
+
+  /**
    * 한 연결을 끊는다.
    *
    * **순서가 중요하다.** 표시하고 → 방에서 빼고 → 닫는다. 닫기부터 하면 답하지 않는
@@ -829,7 +858,7 @@ export class CollabGateway implements OnModuleInit, OnModuleDestroy {
   private async sweep(): Promise<void> {
     const now = Date.now();
     for (const [pageId, room] of [...this.rooms.entries()]) {
-      await this.recheck(room).catch((e: unknown) => this.log.warn(logLine('collab.recheck_failed', '권한 재판정 실패', { pageId }, e)));
+      await this.recheck(pageId, room).catch((e: unknown) => this.log.warn(logLine('collab.recheck_failed', '권한 재판정 실패', { pageId }, e)));
 
       // **아무도 없고 남길 것도 없는 방은 치운다.** 업그레이드는 통과했는데 연결이
       // 곧바로 끊겨 `join`에 닿지 못한 방이 여기 남는다 (P6 코드 리뷰 14)
@@ -854,28 +883,19 @@ export class CollabGateway implements OnModuleInit, OnModuleDestroy {
    * **오류가 나면 끊지 않는다.** DB가 잠깐 흔들렸다고 편집을 끊으면 그쪽이 더 나쁘다 —
    * 다음 주기에 다시 본다.
    */
-  private async recheck(room: Room): Promise<void> {
+  private async recheck(pageId: string, room: Room): Promise<void> {
     const now = Date.now();
     for (const m of [...room.members]) {
-      if (!dueForRecheck(m.lastCheckedAt, now, this.env.WF_COLLAB_RECHECK_MS)) continue;
+      if (m.revoked || !dueForRecheck(m.lastCheckedAt, now, this.env.WF_COLLAB_RECHECK_MS)) continue;
+      // 곧바로 보라고 한 것(`recheckNow`)이 실패하면 주기까지 미루지 않는다 — 그동안 볼 수 없게 된 페이지를 읽는다
+      const asked = m.lastCheckedAt === 0;
       m.lastCheckedAt = now;
-      const live = await this.sessionState(m.sid);
-      const user = live ? await this.users.findById(live.userId) : null;
-      let canWrite = false;
-      if (user && user.status === 'active') {
-        try {
-          canWrite = (await this.spaces.context(m.spaceId, { id: user.id, role: user.role as Principal['role'] })).access.canWrite;
-        } catch {
-          // 스페이스가 사라졌거나 읽기조차 안 된다 — `context`가 404를 던진다
-          canWrite = false;
-        }
-      }
-      const reason = revocationReason({
-        sessionAlive: live !== null,
-        userActive: user?.status === 'active',
-        mustChangePassword: user?.mustChangePassword === true,
-        canWrite,
+      const reason = await this.whyRevoke(pageId, m).catch((e: unknown) => {
+        if (asked) m.lastCheckedAt = 0;
+        throw e;
       });
+      // 기다리는 사이 다른 길(세션 파기, 겹친 재판정)이 이미 끊었다
+      if (m.revoked) continue;
       if (!reason) {
         // **실제로 고치고 있는 사람의 세션은 이어 준다.**
         // `sessions.expire`는 HTTP 요청으로만 갱신된다. WebSocket으로만 30분 넘게 편집하면
@@ -894,6 +914,24 @@ export class CollabGateway implements OnModuleInit, OnModuleDestroy {
       this.log.log(logLine('collab.closed', '편집 연결을 끊는다', { spaceId: m.spaceId, userId: m.principal.id, reason }));
       this.revoke(room, m, reason);
     }
+  }
+
+  /** 이 연결을 끊을 까닭 — 없으면 `null`. DB 오류는 던진다(그때는 끊지 않는다) */
+  private async whyRevoke(pageId: string, m: Member): Promise<string | null> {
+    const live = await this.sessionState(m.sid);
+    const user = live ? await this.users.findById(live.userId) : null;
+    let canWrite = false;
+    if (user && user.status === 'active') {
+      // 페이지나 스페이스가 사라졌거나 읽기조차 안 되면 `null`이다
+      const ctx = await this.access.find(pageId, { id: user.id, role: user.role as Principal['role'] });
+      canWrite = ctx?.access.canWrite === true;
+    }
+    return revocationReason({
+      sessionAlive: live !== null,
+      userActive: user?.status === 'active',
+      mustChangePassword: user?.mustChangePassword === true,
+      canWrite,
+    });
   }
 
   /**

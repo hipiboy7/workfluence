@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { inspect } from 'node:util';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { DELEGABLE_ACTIONS, DELEGATION, ROLES, SPACE_KINDS, SPACE_MEMBER_ROLES, SPACE_STATUSES, USER_STATUSES } from '@workfluence/shared';
+import { DELEGABLE_ACTIONS, DELEGATION, PAGE_RESTRICTIONS, ROLES, SPACE_KINDS, SPACE_MEMBER_ROLES, SPACE_STATUSES, USER_STATUSES } from '@workfluence/shared';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../test/db';
 
 /**
@@ -111,6 +111,40 @@ describe('page_versions는 고쳐 쓰지 않는다 (0006)', () => {
     await db.execute(sql`DELETE FROM pages WHERE id = ${pageId}`);
     const left = await db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM page_versions`);
     expect(left.rows[0].n).toBe(0);
+  });
+});
+
+describe('페이지 제한 (0018 — P23 C.1)', () => {
+  async function restricted(): Promise<{ uid: string; pid: string }> {
+    await makeUser();
+    const uid = (await db.execute<{ id: string }>(sql`SELECT id FROM users LIMIT 1`)).rows[0].id;
+    const sid = (await db.execute<{ id: string }>(sql`INSERT INTO spaces (key, name, kind, status, created_by) VALUES ('K3', '스페이스', 'team', 'active', ${uid}) RETURNING id`)).rows[0].id;
+    const pid = (await db.execute<{ id: string }>(sql`INSERT INTO pages (space_id, title, created_by, updated_by) VALUES (${sid}, '문서', ${uid}, ${uid}) RETURNING id`)).rows[0].id;
+    return { uid, pid };
+  }
+  const line = (pid: string, uid: string) => db.execute(sql`INSERT INTO page_restrictions (page_id, user_id, can_edit, added_by) VALUES (${pid}, ${uid}, true, ${uid})`);
+
+  it('이미 있던 페이지는 제한 없음이고, 단계는 코드의 목록과 같은 셋만 받는다', async () => {
+    const { pid } = await restricted();
+    expect((await db.execute<{ r: string }>(sql`SELECT restriction AS r FROM pages`)).rows[0].r).toBe('none');
+    for (const r of PAGE_RESTRICTIONS) await db.execute(sql`UPDATE pages SET restriction = ${r} WHERE id = ${pid}`);
+    expect(await rejected(db.execute(sql`UPDATE pages SET restriction = 'read' WHERE id = ${pid}`))).toMatch(/pages_restriction_chk/);
+    const def = (await db.execute<{ def: string }>(sql`SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'pages_restriction_chk'`)).rows[0].def;
+    expect([...def.matchAll(/'([^']+)'::text/g)].map((m) => m[1]).sort()).toEqual([...PAGE_RESTRICTIONS].sort());
+  });
+
+  it('한 페이지에 같은 사람은 한 줄이고, 없는 사람은 넣지 못한다', async () => {
+    const { uid, pid } = await restricted();
+    await line(pid, uid);
+    expect(await rejected(line(pid, uid))).toMatch(/page_restrictions_pkey/);
+    expect(await rejected(db.execute(sql`INSERT INTO page_restrictions (page_id, user_id, can_edit, added_by) VALUES (${pid}, gen_random_uuid(), true, ${uid})`))).toMatch(/page_restrictions_user_id_fkey/);
+  });
+
+  it('**페이지를 물리 삭제하면 목록도 함께 사라진다** — 휴지통 정리(`pnpm trash:purge`)가 막히지 않는다', async () => {
+    const { uid, pid } = await restricted();
+    await line(pid, uid);
+    await db.execute(sql`DELETE FROM pages WHERE id = ${pid}`);
+    expect((await db.execute<{ n: number }>(sql`SELECT count(*)::int AS n FROM page_restrictions`)).rows[0].n).toBe(0);
   });
 });
 

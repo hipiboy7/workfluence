@@ -1,9 +1,10 @@
-import type { Role, SpaceKind, SpaceMemberRole, SpaceStatus, UserStatus } from './constants';
+import type { PageRestriction, Role, SpaceKind, SpaceMemberRole, SpaceStatus, UserStatus } from './constants';
 
 /**
  * 권한 판정 순수 함수 (CLAUDE.md 7절 "권한 판정은 shared 순수 함수로 한 곳에서").
  * - can(): 시스템 역할 기준의 거친 판정 (가드에서 사용)
  * - spaceAccess(): 스페이스 단위 판정 (서비스에서 사용)
+ * - pageAccess(): 페이지 하나의 판정 — 스페이스의 판정을 제한으로 좁힌다 (`PageAccessService`에서 사용)
  * - canAssignRole() / canManageUser(): 사용자 관리 시 역할 간 우열
  */
 
@@ -276,6 +277,74 @@ export function spaceAccess(
   const adminSuspended = !active && !ownerSuspended;
   const crewFrozen = !admin && isOwner && adminSuspended;
   return { canRead, canWrite, canManageMembers: admin || (isOwner && !adminSuspended), canEditInfo, canChangeStatus, canDelete, isOwner, crewFrozen };
+}
+
+/** 사슬의 한 칸 — 그 페이지의 제한 단계와, 그 목록에서 **나의** 줄. 목록에 없으면 `null` (P23 C.2) */
+export type PageRestrictionLink = { restriction: PageRestriction; mine: null | 'view' | 'edit' };
+
+export type PageAccess = {
+  canRead: boolean;
+  /** 본문·제목·자리·지우기·라벨·첨부 — 편집 제한이 막는 것 */
+  canWrite: boolean;
+  /** 댓글 — 편집 제한이 막지 않는다 (P23 쟁점 5) */
+  canComment: boolean;
+  /** 제한을 걸고 바꾸고 푸는가 — 그 페이지를 고칠 수 있는 사람, 팀 공간만 (P23 쟁점 3 · A.1-4) */
+  canRestrict: boolean;
+};
+
+const NO_PAGE_ACCESS: PageAccess = { canRead: false, canWrite: false, canComment: false, canRestrict: false };
+
+/**
+ * **페이지 하나의 판정** (P23_설계서_Restrict C.2). `chain`은 자기(`chain[0]`)부터 뿌리까지다.
+ * - **제한은 좁히기만 한다** — 스페이스의 판정(`spaceAccess`)을 넘지 못한다. 목록에 있어도 Crew가 아니면 못 보고 viewer면 못 고친다
+ * - 보기 제한은 물려받는다 — 사슬의 `view`마다 내가 목록에 있어야 읽는다. 그래서 **읽을 수 있으면 조상도 모두 읽을 수 있다**(A등급 시험이 고정한다)
+ * - 편집 제한은 그 페이지에만 먹는다 — 고치는 것은 자기 줄(`chain[0]`)만 본다
+ * - 관리자 역할과 스페이스의 주인은 제한을 보지 않는다(쟁점 2). 스페이스 관리 전체(`space.oversee`)는 지나가지 않는다 — 내용을 읽지 않는 권한이다
+ * - 빈 사슬은 부르는 쪽의 잘못이라 전부 거짓이다(기본 거부) — 관리자여도
+ */
+export function pageAccess(principal: Principal | null | undefined, space: { kind: SpaceKind; access: SpaceAccess }, chain: readonly PageRestrictionLink[]): PageAccess {
+  const self = chain[0];
+  if (!principal || !self || !space.access.canRead) return NO_PAGE_ACCESS;
+  const passes = isAdminRole(principal.role) || space.access.isOwner;
+  if (!passes && chain.some((c) => c.restriction === 'view' && c.mine === null)) return NO_PAGE_ACCESS;
+  const canComment = space.access.canWrite;
+  const canWrite = canComment && (passes || self.restriction === 'none' || self.mine === 'edit');
+  return { canRead: true, canWrite, canComment, canRestrict: canWrite && space.kind === 'team' };
+}
+
+/** 제한 목록의 한 줄 — `canEdit`이 거짓이면 보기만 하는 사람이다 (P23 C.1) */
+export type RestrictionPerson = { userId: string; canEdit: boolean };
+export type RestrictionState = { level: PageRestriction; people: RestrictionPerson[] };
+
+/**
+ * **걸 때 실제로 적을 것** (P23 D.2 · A.1-3). `none`이면 목록을 비우고, `edit`이면 목록의 모두가 고칠 사람이고, `actorId`가 있으면(거는 사람이
+ * Crew다) 고칠 사람으로 넣는다 — 스스로 잠그지 않는다. Crew가 아닌 관리자는 `null`이다(목록 없이도 지나간다)
+ */
+export function restrictionToStore(want: { level: PageRestriction; people: readonly RestrictionPerson[] }, actorId: string | null): RestrictionState {
+  if (want.level === 'none') return { level: 'none', people: [] };
+  const canEdit = new Map(want.people.map((p) => [p.userId, want.level === 'edit' || p.canEdit]));
+  if (actorId) canEdit.set(actorId, true);
+  return { level: want.level, people: [...canEdit].map(([userId, edit]) => ({ userId, canEdit: edit })) };
+}
+
+/** 두 제한이 같은가 — 줄의 순서는 보지 않는다. 같으면 쓰지도 감사에 남기지도 않는다 */
+export function sameRestriction(a: RestrictionState, b: RestrictionState): boolean {
+  const key = (s: RestrictionState): string => [s.level, ...s.people.map((p) => `${p.userId}:${p.canEdit}`).sort()].join(' ');
+  return key(a) === key(b);
+}
+
+/**
+ * **맨 위로 되살릴 때 옮겨 적을 제한** (P23 D.4-1, FR-2610). `inherited`는 물려받던 보기 제한마다의 목록이다 — 상위를 떠나면 그 제한이 사라져 공간
+ * 모두에게 열린다. 없으면 자기 것 그대로다.
+ * - 볼 사람은 물려받던 목록 모두와, 자기도 보기 제한이면 자기 목록에 **모두 든 사람**이다. 아무도 없을 수 있다 — 그때는 주인과 관리자만 본다
+ * - 고칠 사람은 자기 제한이 정한 대로다. 자기가 `none`이었으면 볼 사람 모두다 — 거짓으로 적으면 고치던 사람이 못 고친다
+ */
+export function carryRestriction(self: RestrictionState, inherited: readonly (readonly string[])[]): RestrictionState {
+  if (!inherited.length) return self;
+  const own = new Map(self.people.map((p) => [p.userId, p.canEdit]));
+  const lists = self.level === 'view' ? [...inherited, [...own.keys()]] : inherited;
+  const viewers = [...new Set(lists[0])].filter((id) => lists.every((l) => l.includes(id)));
+  return { level: 'view', people: viewers.map((userId) => ({ userId, canEdit: self.level === 'none' || own.get(userId) === true })) };
 }
 
 export type CategoryAccess = { canRename: boolean; canDelete: boolean };

@@ -2,10 +2,12 @@ import { DOCUMENT_SCHEMA_VERSION, STALE_EDITOR, EXPORT_LIMITS, type DocNode } fr
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuditService } from '../audit/audit.service';
-import { InAppChannel, NotificationsService } from '../notifications/notifications.service';
+import { RevocationBus } from '../common/revocation.bus';
 import { auditEvents, pages } from '../db/schema';
+import { PageAccessService } from './page-access.service';
 import { SpacesService } from '../spaces/spaces.service';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../test/db';
+import { testNotifications } from '../test/notifications';
 import { person } from '../test/people';
 import { PagesService } from './pages.service';
 import { PageUseCases } from './pages.usecases';
@@ -31,8 +33,8 @@ const doc = (text: string) =>
 beforeAll(async () => {
   ({ db } = await openTestDb());
   spacesSvc = new SpacesService(db);
-  const pagesSvc = new PagesService(db, spacesSvc, new NotificationsService(db, new InAppChannel()));
-  uc = new PageUseCases(pagesSvc, new AuditService(db), collab as never, { notify } as never, spacesSvc, db, { embed } as never);
+  const pagesSvc = new PagesService(db, spacesSvc, new PageAccessService(db, spacesSvc), testNotifications(db));
+  uc = new PageUseCases(pagesSvc, new AuditService(db), collab as never, { notify } as never, new PageAccessService(db, spacesSvc), db, { embed } as never, new RevocationBus());
 });
 afterAll(closeTestDb);
 beforeEach(async () => {

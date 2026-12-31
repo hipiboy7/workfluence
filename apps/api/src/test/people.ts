@@ -1,7 +1,8 @@
-import type { Role } from '@workfluence/shared';
+import type { PageRestriction, Role } from '@workfluence/shared';
 import { eq } from 'drizzle-orm';
 import { toSessionUser, type SessionUser } from '../auth/auth.guard';
 import { pages, users } from '../db/schema';
+import { writeRestriction } from '../pages/restriction-rows';
 import { SpacesService } from '../spaces/spaces.service';
 import type { UserLookup } from '../v1/user-ref';
 import type { TestDb } from './db';
@@ -26,4 +27,19 @@ export async function teamPage(db: TestDb, spaces: { create: SpacesService['crea
     .values({ spaceId: sp.id, parentId: null, title, position: 0, currentVersionNo: 1, searchText: '', createdBy: me.id, updatedBy: me.id })
     .returning();
   return { spaceId: sp.id, pageId: p!.id };
+}
+
+/** 페이지 제한을 걸어 둔다 — 판정 없이 행만 쓴다 (P23). `edit`에 든 사람이 고칠 사람, `view`에 든 사람은 보기만 한다 */
+export async function restrict(db: TestDb, pageId: string, level: PageRestriction, by: { id: string }, who: { edit?: { id: string }[]; view?: { id: string }[] } = {}): Promise<void> {
+  const people = [...(who.edit ?? []).map((u) => ({ userId: u.id, canEdit: true })), ...(who.view ?? []).map((u) => ({ userId: u.id, canEdit: false }))];
+  await db.transaction((tx) => writeRestriction(tx, pageId, { level, people }, by.id));
+}
+
+/** 페이지 한 줄 — 버전 없이. 트리의 모양만 볼 때 쓴다 */
+export async function barePage(db: TestDb, spaceId: string, me: SessionUser, title: string, parentId: string | null = null, over: Partial<typeof pages.$inferInsert> = {}): Promise<string> {
+  const [p] = await db
+    .insert(pages)
+    .values({ spaceId, parentId, title, position: 0, currentVersionNo: 1, searchText: '', createdBy: me.id, updatedBy: me.id, ...over })
+    .returning();
+  return p!.id;
 }

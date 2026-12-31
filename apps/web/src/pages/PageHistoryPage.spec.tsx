@@ -10,12 +10,13 @@ import { PageHistoryPage } from './PageHistoryPage';
  * 더할 뿐이다(J.5.10). 틀 없이 그리므로 왼쪽 칸은 제자리에 그려진다(`SideSlot`). 서버는 가짜 `fetch`다
  */
 const doc = (text: string) => ({ type: 'doc', attrs: { schemaVersion: 1 }, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
-const pageSummary = { id: 'p1', spaceId: 's1', parentId: null, title: '회의록', position: 0, currentVersionNo: 2, updatedAt: '2026-09-29T00:00:00Z' };
+const pageSummary = { id: 'p1', spaceId: 's1', parentId: null, title: '회의록', position: 0, currentVersionNo: 2, restriction: 'none', updatedAt: '2026-09-29T00:00:00Z' };
 const versions = [
   { versionNo: 2, title: '회의록', createdBy: 'u1', createdByName: '밥', createdAt: '2026-09-29T01:00:00Z' },
   { versionNo: 1, title: '회의록', createdBy: 'u1', createdByName: '밥', createdAt: '2026-09-29T00:00:00Z' },
 ];
 let canWrite = true;
+const access = () => ({ canRead: true, canWrite, canComment: true, canRestrict: canWrite });
 let restored: string[] = [];
 const json = (status: number, body: unknown) =>
   ({ ok: status < 400, status, headers: new Headers(), body: null, text: () => Promise.resolve(JSON.stringify(body)) }) as unknown as Response;
@@ -27,9 +28,9 @@ beforeEach(() => {
   globalThis.fetch = vi.fn((input: unknown, init?: RequestInit) => {
     const url = String(input);
     if (url === '/api/pages/p1/versions') return Promise.resolve(json(200, versions));
-    if (url === '/api/pages/p1') return Promise.resolve(json(200, { ...pageSummary, content: doc('둘째') }));
+    if (url === '/api/pages/p1') return Promise.resolve(json(200, { ...pageSummary, content: doc('둘째'), access: access(), inheritedFrom: [] }));
     if (url === '/api/spaces/s1')
-      return Promise.resolve(json(200, { id: 's1', key: 'MEET', name: '회의 공간', kind: 'team', memberCount: 2, access: { canWrite } }));
+      return Promise.resolve(json(200, { id: 's1', key: 'MEET', name: '회의 공간', kind: 'team', memberCount: 2, access: { canWrite: true } }));
     if (url === '/api/pages?spaceId=s1') return Promise.resolve(json(200, [pageSummary]));
     if (url === '/api/pages/p1/versions/1/diff/2')
       return Promise.resolve(
@@ -115,7 +116,7 @@ describe('PageHistoryPage', () => {
     expect(restored).toEqual(['/api/pages/p1/versions/1/restore']);
   });
 
-  it('스페이스에 쓸 수 없으면 복원 단추가 없다', async () => {
+  it('**이 페이지를 고칠 수 없으면 복원 단추가 없다** — 스페이스에 쓸 수 있어도 편집 제한이 있으면 (P23 E절)', async () => {
     canWrite = false;
     renderPage();
     await screen.findByRole('navigation', { name: '현재 위치' });
@@ -127,7 +128,7 @@ describe('PageHistoryPage', () => {
     globalThis.fetch = vi.fn((input: unknown, init?: RequestInit) => {
       const url = String(input);
       if (url === '/api/pages/p2/versions') return Promise.resolve(json(200, [{ ...versions[1], title: '주간 보고' }]));
-      if (url === '/api/pages/p2') return Promise.resolve(json(200, { ...pageSummary, id: 'p2', title: '주간 보고', currentVersionNo: 1, content: doc('셋째') }));
+      if (url === '/api/pages/p2') return Promise.resolve(json(200, { ...pageSummary, id: 'p2', title: '주간 보고', currentVersionNo: 1, content: doc('셋째'), access: access(), inheritedFrom: [] }));
       return base(input as RequestInfo, init);
     }) as unknown as typeof fetch;
     function Go() {

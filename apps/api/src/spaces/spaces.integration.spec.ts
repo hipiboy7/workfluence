@@ -5,14 +5,16 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { DOCUMENT_SCHEMA_VERSION, PAGE_POSITION_GAP, PAGE_TREE_MAX_DEPTH, createPageDto, documentSchemaVersion, movePageDto, spaceListQueryDto, type DocNode, type Principal } from '@workfluence/shared';
 import { eq, inArray, sql } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service';
+import { RevocationBus } from '../common/revocation.bus';
 import { UuidPipe } from '../common/uuid.pipe';
 import { auditEvents, pageVersions, pages, spaceCategories, spaces, users } from '../db/schema';
 import { PagesController } from '../pages/pages.module';
 import { PageUseCases } from '../pages/pages.usecases';
+import { PageAccessService } from '../pages/page-access.service';
 import { PagesService } from '../pages/pages.service';
 import { lockTree } from '../pages/tree-lock';
-import { InAppChannel, NotificationsService } from '../notifications/notifications.service';
 import { TEST_POOL_MAX, closeTestDb, openTestDb, resetTables, waitForLockWaiters, type TestDb } from '../test/db';
+import { testNotifications } from '../test/notifications';
 import { CategoryUseCases } from './categories.usecases';
 import { SpacesController } from './spaces.module';
 import { SpaceUseCases } from './spaces.usecases';
@@ -75,7 +77,7 @@ async function user(username: string, role: 'root' | 'admin' | 'member' = 'membe
 beforeAll(async () => {
   ({ db } = await openTestDb());
   spacesSvc = new SpacesService(db);
-  pagesSvc = new PagesService(db, spacesSvc, new NotificationsService(db, new InAppChannel()));
+  pagesSvc = new PagesService(db, spacesSvc, new PageAccessService(db, spacesSvc), testNotifications(db));
 });
 afterAll(closeTestDb);
 beforeEach(() => resetTables(db));
@@ -574,7 +576,7 @@ describe('페이지 트리 (FR-326~330)', () => {
     const { owner, mk } = await setup();
     const a = await mk('A', null);
     const b = await mk('B', null);
-    const ctrl = new PagesController(pagesSvc, new PageUseCases(pagesSvc, new AuditService(db), {} as never, {} as never, spacesSvc, db, NO_IMAGES));
+    const ctrl = new PagesController(pagesSvc, new PageUseCases(pagesSvc, new AuditService(db), {} as never, {} as never, new PageAccessService(db, spacesSvc), db, NO_IMAGES, new RevocationBus()));
     await ctrl.move(b.id, { parentId: a.id, position: 99 }, owner as never, { ip: '127.0.0.1' } as never);
     const rows = await db.execute<{ detail: unknown }>(sql`SELECT detail FROM audit_events WHERE action = 'page.move' AND target_id = ${b.id}`);
     expect(rows.rows[0].detail).toEqual({ from: { parentId: null, position: PAGE_POSITION_GAP }, to: { parentId: a.id, position: 0, index: 0 } });
@@ -828,7 +830,7 @@ describe('관리자가 건 중지 (P15 C.2, 보류 32)', () => {
     // 권한을 거두면 다시 못 푼다 — 바꿔 두었다면 풀렸다
     await expect(spacesSvc.changeStatus(s.id, 'active', owner)).rejects.toThrow(ADMIN_SUSPENDED_MESSAGE);
 
-    const ctrl = new SpaceUseCases(spacesSvc, new AuditService(db), db);
+    const ctrl = new SpaceUseCases(spacesSvc, new AuditService(db), db, new RevocationBus());
     await ctrl.changeStatus(s.id, { status: 'suspended' }, admin as never, REQ);
     await ctrl.changeStatus(s.id, { status: 'active' }, admin as never, REQ);
     await ctrl.changeStatus(s.id, { status: 'suspended' }, owner as never, REQ);
@@ -852,7 +854,7 @@ describe('관리자가 건 중지 (P15 C.2, 보류 32)', () => {
   it('**주인이 제 중지를 다시 걸면 아무것도 바뀌지 않는다** — 넘겨받기는 주인이 아닐 때만. 두 번 누른 주인이 제 중지를 "관리자가 건 것"으로 만들지 않는다 (좁은 재검토 3)', async () => {
     const owner = await user('owner');
     const s = await spacesSvc.create({ name: '팀', kind: 'team', categoryId: null, description: '' }, owner);
-    const ctrlS = new SpaceUseCases(spacesSvc, new AuditService(db), db);
+    const ctrlS = new SpaceUseCases(spacesSvc, new AuditService(db), db, new RevocationBus());
     await ctrlS.changeStatus(s.id, { status: 'suspended' }, owner as never, REQ);
     await expect(spacesSvc.changeStatus(s.id, 'suspended', owner)).resolves.toMatchObject({ changed: false, takeover: false });
     const row = await db.query.spaces.findFirst({ where: eq(spaces.id, s.id) });
@@ -872,7 +874,7 @@ describe('관리자가 건 중지 (P15 C.2, 보류 32)', () => {
     await spacesSvc.changeStatus(s.id, 'suspended', owner);
     // 관리자가 "주인이 걸었다"를 본 뒤 주인이 풀었다
     await spacesSvc.changeStatus(s.id, 'active', owner);
-    const ctrlS = new SpaceUseCases(spacesSvc, new AuditService(db), db);
+    const ctrlS = new SpaceUseCases(spacesSvc, new AuditService(db), db, new RevocationBus());
     await expect(ctrlS.changeStatus(s.id, { status: 'suspended', takeover: true }, admin as never, REQ)).rejects.toThrow('주인이 건 중지가 아니다');
     expect((await db.query.spaces.findFirst({ where: eq(spaces.id, s.id) }))?.status).toBe('active');
     // 주인이 건 중지면 넘겨받는다 — 화면이 보내는 모양 그대로
@@ -907,7 +909,7 @@ describe('관리자가 건 중지 (P15 C.2, 보류 32)', () => {
     const admin = await user('boss', 'admin');
     const s = await spacesSvc.create({ name: '팀', kind: 'team', categoryId: null, description: '' }, owner);
     const { row: first } = await spacesSvc.changeStatus(s.id, 'suspended', owner);
-    const ctrlS = new SpaceUseCases(spacesSvc, new AuditService(db), db);
+    const ctrlS = new SpaceUseCases(spacesSvc, new AuditService(db), db, new RevocationBus());
     const view = await ctrlS.changeStatus(s.id, { status: 'suspended' }, admin as never, REQ);
     expect([view.status, view.suspendedByOwner]).toEqual(['suspended', false]);
     const row = await db.query.spaces.findFirst({ where: eq(spaces.id, s.id) });
@@ -952,7 +954,7 @@ describe('스페이스 관리 전체 (P15 C.4, A.1-1)', () => {
     await expect(spacesSvc.context(s.id, overseer)).rejects.toThrow(NotFoundException);
     await expect(spacesSvc.get(s.id, overseer)).rejects.toThrow(NotFoundException);
 
-    const ctrl = new SpaceUseCases(spacesSvc, new AuditService(db), db);
+    const ctrl = new SpaceUseCases(spacesSvc, new AuditService(db), db, new RevocationBus());
     const view = await ctrl.changeStatus(s.id, { status: 'suspended' }, overseer as never, REQ);
     expect([view.status, view.suspendedByOwner, view.description, view.access.canRead]).toEqual(['suspended', false, '', false]);
     // 주인은 이제 권한이 있어야 푼다 — 관리자가 건 것과 같다
@@ -1054,7 +1056,7 @@ describe('관리자가 건 중지 동안 Crew는 관리자만 바꾼다 (P16, �
     await spacesSvc.changeMemberRole(s.id, mate.id, 'editor', owner);
     // 주인이 스스로 건 중지 — 주인이 바꾼다
     await spacesSvc.changeStatus(s.id, 'suspended', owner);
-    await expect(spacesSvc.removeMember(s.id, mate.id, owner)).resolves.toBeUndefined();
+    await expect(spacesSvc.removeMember(s.id, mate.id, owner)).resolves.toEqual({ restrictedPages: [] });
     expect((await spacesSvc.members(s.id, owner)).map((m) => m.username)).toEqual(['owner']);
   });
 
@@ -1083,7 +1085,7 @@ describe('Crew 쓰기도 판정한 상태에서만 (P16 A.1-5, 병합 전 검토
     return { owner, admin, mate, s };
   }
 
-  type Act = (spaceId: string, owner: Principal, mateId: string, tx: Tx) => Promise<void>;
+  type Act = (spaceId: string, owner: Principal, mateId: string, tx: Tx) => Promise<unknown>;
   const acts: [string, Act][] = [
     ['넣기', (spaceId, owner, _mateId, tx) => spacesSvc.addMember(spaceId, { username: 'newbie', role: 'viewer' }, owner, tx)],
     ['자리 바꾸기', (spaceId, owner, mateId, tx) => spacesSvc.changeMemberRole(spaceId, mateId, 'viewer', owner, tx)],

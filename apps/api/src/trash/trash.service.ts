@@ -1,21 +1,22 @@
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { PAGE_POSITION_GAP, PAGE_TREE_MAX_DEPTH, can, type Principal, type TrashPageView, type TrashSpaceView } from '@workfluence/shared';
+import { PAGE_POSITION_GAP, PAGE_TREE_MAX_DEPTH, can, carryRestriction, isAdminRole, sameRestriction, type Principal, type TrashPageView, type TrashSpaceView } from '@workfluence/shared';
 import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { DB, type Db } from '../db/db.module';
 import { pages, spaces, users, type PageRow, type SpaceRow } from '../db/schema';
-import { lockTree } from '../pages/tree-lock';
-import { SpacesService } from '../spaces/spaces.service';
+import { notHidden } from '../pages/hidden-pages';
+import { PageAccessService, inheritedFrom } from '../pages/page-access.service';
+import { readRestriction, readRestrictionPeople, writeRestriction } from '../pages/restriction-rows';
 
 /**
  * 휴지통 (P4_설계서_Admin C절, FR-510~517).
  *
- * 되살리기 권한은 **그 스페이스의 쓰기 권한**을 따른다 (FR-511). 새 판정을 만들지 않는다.
+ * 되살리기 권한은 **그 페이지의 쓰기 권한**을 따른다 (FR-511, `PageAccessService`). 새 판정을 만들지 않는다.
  */
 @Injectable()
 export class TrashService {
   constructor(
     @Inject(DB) private readonly db: Db,
-    private readonly spaces: SpacesService,
+    private readonly access: PageAccessService,
   ) {}
 
   /**
@@ -23,6 +24,9 @@ export class TrashService {
    *
    * **권한을 질의에서 건다** — 가져와서 거르면 `limit`이 조용히 빈다 (Phase 3 FR-403과 같은 판단).
    * 지워진 스페이스의 페이지는 넣지 않는다. 그쪽은 스페이스를 먼저 되살려야 한다.
+   *
+   * 페이지의 제한도 질의에서 건다 (P23 FR-2603) — 이 목록은 **되살릴 수 있는 것**이라 가려진 것뿐 아니라 편집 제한에 걸린 것도 뺀다. 보이는데
+   * 누르면 403인 줄을 두지 않는다
    */
   async listPages(principal: Principal, limit: number, tx: Db = this.db): Promise<TrashPageView[]> {
     const isAdmin = can(principal, 'space.manage');
@@ -48,6 +52,9 @@ export class TrashService {
               -- 판정한다). 여기만 빠지면 되살릴 수는 있는데 목록에 안 보인다 (코드 리뷰 13)
               OR (s.kind = 'team' AND s.created_by = ${principal.id})
               OR (s.kind = 'personal' AND s.created_by = ${principal.id}))
+         AND ${notHidden(principal, sql`p.id`)}
+         AND (${isAdminRole(principal.role)} OR p.restriction = 'none' OR m.role = 'owner' OR s.created_by = ${principal.id}
+              OR EXISTS (SELECT 1 FROM page_restrictions r WHERE r.page_id = p.id AND r.user_id = ${principal.id} AND r.can_edit))
        ORDER BY p.deleted_at DESC
        LIMIT ${limit}
     `);
@@ -68,19 +75,18 @@ export class TrashService {
    * 트리 어디에도 안 보이는 페이지가 된다 — 되살렸는데 찾을 수 없는 상태가 가장 나쁘다.
    * **제자리가 깊이 한도를 넘게 됐어도 최상위로 올린다** (P14 병합 전 코드 리뷰 7) — 지운 뒤 부모가 더 깊이 옮겨졌을 수 있다(옮기기의 깊이
    * 판정은 지운 자식을 세지 않는다). 지운 페이지 아래에는 살아 있는 페이지가 없으므로(지우기·만들기·옮기기가 막는다) 되살린 페이지 하나만 센다.
+   *
+   * **맨 위로 올리면 물려받던 보기 제한을 그 페이지에 옮겨 적는다** (P23 D.4-1, FR-2610) — 상위를 떠나면 그 제한이 사라져 공간 모두에게 열린다. 옮겨
+   * 적었으면 그 상위들의 id가 `carriedFrom`이다
    */
-  async restorePage(id: string, principal: Principal, tx: Db = this.db): Promise<{ page: PageRow; movedToRoot: boolean }> {
-    const inTrash = () => tx.query.pages.findFirst({ where: and(eq(pages.id, id), isNotNull(pages.deletedAt)) });
-    const found = await inTrash();
-    if (!found) throw new NotFoundException('휴지통에서 찾을 수 없다');
-    // 권한 없는 사람은 줄에 서지 않는다 — 잠그기 전에 한 번, 잠근 뒤 다시 본다
-    await this.spaces.assertWrite(found.spaceId, principal, tx);
+  async restorePage(id: string, principal: Principal, tx: Db = this.db): Promise<{ page: PageRow; movedToRoot: boolean; carriedFrom: string[] }> {
+    // 권한 없는 사람은 줄에 서지 않는다 — 잠그기 전에 한 번, 잠근 뒤 다시 본다. 볼 수 없는 페이지도 "휴지통에서 찾을 수 없다"다 (P23 FR-2602)
+    const { page: found } = await this.access.assertWrite(id, principal, tx, 'trashed');
     // 트리를 바꾸는 일은 줄을 선다 (P14 D.1 — `lockTree`). 부모를 보는 사이 누가 그 부모를 지우거나 옮기면 어긋난다. **잠근 뒤 다시 읽는다** —
-    // 두 번 누르면 뒤의 것은 앞의 되살리기를 보고 404다(반영분 점검 1)
-    await lockTree(tx, found.spaceId);
-    const row = await inTrash();
-    if (!row) throw new NotFoundException('휴지통에서 찾을 수 없다');
-    await this.spaces.assertWrite(row.spaceId, principal, tx);
+    // 두 번 누르면 뒤의 것은 앞의 되살리기를 보고 404다(반영분 점검 1). 제한을 옮겨 적을 수 있으므로 Crew 변경과도 줄을 선다 — 방금 빠진 사람의
+    // 줄을 되살리지 않게 (P23 D.2)
+    await this.access.lockForRestriction(found.spaceId, tx);
+    const { page: row, chain } = await this.access.assertWrite(id, principal, tx, 'trashed');
 
     let movedToRoot = false;
     if (row.parentId) {
@@ -99,12 +105,24 @@ export class TrashService {
       // 맨 뒤 + 간격 — 새 페이지와 같다 (P14 D.1)
       position = maxPos + PAGE_POSITION_GAP;
     }
+    const inherited = movedToRoot ? inheritedFrom(chain).map((s) => s.id) : [];
+    let carriedFrom: string[] = [];
+    if (inherited.length) {
+      const lists = await readRestrictionPeople(tx, inherited);
+      const self = await readRestriction(tx, row);
+      const next = carryRestriction(self, inherited.map((p) => lists.get(p)!.map((x) => x.userId)));
+      // 자기 제한이 이미 그만큼 좁으면 바뀌는 것이 없다 — 옮겨 적었다고 말하지 않는다
+      if (!sameRestriction(self, next)) {
+        await writeRestriction(tx, id, next, principal.id);
+        carriedFrom = inherited;
+      }
+    }
     const [next] = await tx
       .update(pages)
       .set({ deletedAt: null, parentId: movedToRoot ? null : row.parentId, position, updatedBy: principal.id, updatedAt: new Date() })
       .where(eq(pages.id, id))
       .returning();
-    return { page: next, movedToRoot };
+    return { page: next, movedToRoot, carriedFrom };
   }
 
   /** 그 페이지의 단수 — 맨 위가 1이다. 순환된 데이터가 있어도 한도에서 멈춘다 */
