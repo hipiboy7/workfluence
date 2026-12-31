@@ -6,7 +6,7 @@ import { writeClipboard } from '../components/clipboard';
 import { useConfirm } from '../components/ConfirmDialog';
 import { LlmSavedMessage } from '../components/LlmSavedMessage';
 import { LlmSideNav } from '../components/LlmSideNav';
-import { EmptyState, Loading, Notice, Page, PageHeader } from '../components/ui';
+import { EmptyState, Loading, Notice, Page, PageHeader, useFade } from '../components/ui';
 import { useDock } from '../dock';
 import { SideSlot } from '../layout/AppLayout';
 
@@ -59,7 +59,8 @@ function OldConversations({ id, moduleName }: { id: string | undefined; moduleNa
   const [listFailed, setListFailed] = useState(false);
   const [conversation, setConversation] = useState<LlmConversationView | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
+  useFade(copied, setCopied);
   const [confirm, dialog] = useConfirm();
 
   const loadList = useCallback(
@@ -81,7 +82,7 @@ function OldConversations({ id, moduleName }: { id: string | undefined; moduleNa
 
   useEffect(() => {
     setConversation(null);
-    setCopied(false);
+    setCopied(null);
     if (!id) return;
     let alive = true;
     setError(null);
@@ -124,14 +125,14 @@ function OldConversations({ id, moduleName }: { id: string | undefined; moduleNa
   const copy = async (text: string) => {
     try {
       await writeClipboard(text);
-      setCopied(true);
+      setCopied('답을 복사했다');
     } catch {
       setError('복사하지 못했다 — 브라우저가 클립보드를 막았다');
     }
   };
 
   return (
-    <Page width="read">
+    <Page className="talk">
       {dialog}
       <SideSlot>
         <LlmSideNav readOnly list={list} failed={listFailed} here="chat" currentId={id} onPin={(c) => void unpin(c)} onRemove={(c) => void remove(c)} />
@@ -161,8 +162,8 @@ function OldConversations({ id, moduleName }: { id: string | undefined; moduleNa
           list && <EmptyState title={list.items.length ? '대화를 고른다' : '남은 대화가 없다'} description={list.items.length ? '왼쪽 칸에서 읽을 대화를 누른다.' : undefined} />
         )}
         {copied && (
-          <p className="muted small" role="status">
-            답을 복사했다
+          <p className="copy-toast" role="status">
+            {copied}
           </p>
         )}
       </section>
