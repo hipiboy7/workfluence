@@ -17,6 +17,7 @@ import { LabelsService } from '../labels/labels.service';
 import { LabelUseCases } from '../labels/labels.usecases';
 import { InAppChannel, NotificationsService } from '../notifications/notifications.service';
 import { SettingsService } from '../settings/settings.service';
+import { PageAccessService } from '../pages/page-access.service';
 import { SpacesService } from '../spaces/spaces.service';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../test/db';
 import { PagesService } from '../pages/pages.service';
@@ -45,11 +46,11 @@ beforeAll(async () => {
   const env = { WF_STORAGE_PATH: storageRoot, WF_UPLOAD_MAX_MB: 20 } as unknown as AppEnv;
   spacesSvc = new SpacesService(db);
   const audit = new AuditService(db);
-  const commentsSvc = new CommentsService(db, spacesSvc, new NotificationsService(db, new InAppChannel()));
+  const commentsSvc = new CommentsService(db, new PageAccessService(db, spacesSvc), new NotificationsService(db, new InAppChannel()));
   comments = new V1CommentsController(commentsSvc, new CommentUseCases(commentsSvc, audit, mail as never, db), userLookup(db));
-  const labelsSvc = new LabelsService(db, spacesSvc);
-  labels = new V1LabelsController(labelsSvc, new LabelUseCases(labelsSvc, audit, db), new PagesService(db, spacesSvc, new NotificationsService(db, new InAppChannel())), userLookup(db));
-  const attSvc = new AttachmentsService(db, new LocalDiskStorage(env), new PassThroughScanner(), env, spacesSvc, new SettingsService(db, env));
+  const labelsSvc = new LabelsService(db, new PageAccessService(db, spacesSvc));
+  labels = new V1LabelsController(labelsSvc, new LabelUseCases(labelsSvc, audit, db), new PagesService(db, spacesSvc, new PageAccessService(db, spacesSvc), new NotificationsService(db, new InAppChannel())), userLookup(db));
+  const attSvc = new AttachmentsService(db, new LocalDiskStorage(env), new PassThroughScanner(), env, new PageAccessService(db, spacesSvc), new SettingsService(db, env));
   attachments = new V1AttachmentsController(attSvc, new AttachmentUseCases(attSvc, audit, db));
 });
 afterAll(async () => {

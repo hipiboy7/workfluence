@@ -1,10 +1,10 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { can, type LabelView, type Principal, type SearchHit, type V1AuthorFilter } from '@workfluence/shared';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { DB, type Db } from '../db/db.module';
 import { byName } from '../db/order';
-import { labels, pageLabels, pages } from '../db/schema';
-import { SpacesService } from '../spaces/spaces.service';
+import { labels, pageLabels } from '../db/schema';
+import { PageAccessService } from '../pages/page-access.service';
 
 /**
  * 라벨 (P4_설계서_Admin C절, FR-533~536).
@@ -12,20 +12,14 @@ import { SpacesService } from '../spaces/spaces.service';
  * Phase 3이 테이블만 만들고 호출부를 두지 않았다 — 보류 10("호출자 없는 코드의 커버리지는
  * 품질 근거가 아니다")의 대상이었다. 여기서 호출부가 붙으면서 그 항목이 닫힌다.
  *
- * 권한은 **그 페이지의 스페이스 판정**을 따른다 (FR-535). 라벨 자체에는 권한이 없다.
+ * 권한은 **그 페이지의 판정**을 따른다 (FR-535, `PageAccessService`). 라벨 자체에는 권한이 없다.
  */
 @Injectable()
 export class LabelsService {
   constructor(
     @Inject(DB) private readonly db: Db,
-    private readonly spaces: SpacesService,
+    private readonly access: PageAccessService,
   ) {}
-
-  private async page(pageId: string, tx: Db) {
-    const row = await tx.query.pages.findFirst({ where: and(eq(pages.id, pageId), isNull(pages.deletedAt)) });
-    if (!row) throw new NotFoundException('페이지를 찾을 수 없다');
-    return row;
-  }
 
   /** 라벨 이름은 유일하다 (FR-425). 같은 이름을 다시 붙이면 **새로 만들지 않고 그것을 쓴다** */
   private async ensure(name: string, tx: Db): Promise<{ id: string; name: string }> {
@@ -42,8 +36,7 @@ export class LabelsService {
   }
 
   async forPage(pageId: string, principal: Principal, tx: Db = this.db): Promise<LabelView[]> {
-    const page = await this.page(pageId, tx);
-    await this.spaces.context(page.spaceId, principal, tx); // 못 보면 404
+    await this.access.context(pageId, principal, tx); // 못 보면 404
     const rows = await tx
       .select({ id: labels.id, name: labels.name })
       .from(pageLabels)
@@ -54,8 +47,7 @@ export class LabelsService {
   }
 
   async attach(pageId: string, name: string, principal: Principal, tx: Db = this.db): Promise<LabelView> {
-    const page = await this.page(pageId, tx);
-    await this.spaces.assertWrite(page.spaceId, principal, tx);
+    await this.access.assertWrite(pageId, principal, tx);
     const label = await this.ensure(name, tx);
     // 이미 붙어 있으면 조용히 넘어간다 — 두 번 눌렀다고 오류를 보일 일이 아니다
     await tx.insert(pageLabels).values({ pageId, labelId: label.id }).onConflictDoNothing();
@@ -63,8 +55,7 @@ export class LabelsService {
   }
 
   async detach(pageId: string, labelId: string, principal: Principal, tx: Db = this.db): Promise<void> {
-    const page = await this.page(pageId, tx);
-    await this.spaces.assertWrite(page.spaceId, principal, tx);
+    await this.access.assertWrite(pageId, principal, tx);
     await tx.delete(pageLabels).where(and(eq(pageLabels.pageId, pageId), eq(pageLabels.labelId, labelId)));
     // **쓰는 곳이 없어진 라벨은 지운다.** 안 그러면 자동완성 목록이 쓰레기로 찬다
     const [{ n }] = await tx

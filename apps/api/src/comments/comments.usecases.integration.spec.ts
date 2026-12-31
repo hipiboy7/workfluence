@@ -5,6 +5,7 @@ import { AuditService } from '../audit/audit.service';
 import { auditEvents } from '../db/schema';
 import { MentionMailService } from '../mail/mention-mail.service';
 import { InAppChannel, NotificationsService } from '../notifications/notifications.service';
+import { PageAccessService } from '../pages/page-access.service';
 import { SpacesService } from '../spaces/spaces.service';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../test/db';
 import { person, teamPage } from '../test/people';
@@ -32,7 +33,7 @@ afterAll(closeTestDb);
 beforeEach(async () => {
   await resetTables(db);
   mail = { notify: vi.fn().mockResolvedValue(undefined) };
-  const svc = new CommentsService(db, spacesSvc, new NotificationsService(db, new InAppChannel()));
+  const svc = new CommentsService(db, new PageAccessService(db, spacesSvc), new NotificationsService(db, new InAppChannel()));
   uc = new CommentUseCases(svc, new AuditService(db), mail as unknown as MentionMailService, db);
 });
 

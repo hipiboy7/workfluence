@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { AuditService } from '../audit/audit.service';
 import { InAppChannel, NotificationsService } from '../notifications/notifications.service';
 import { auditEvents, pages } from '../db/schema';
+import { PageAccessService } from './page-access.service';
 import { SpacesService } from '../spaces/spaces.service';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../test/db';
 import { person } from '../test/people';
@@ -31,8 +32,8 @@ const doc = (text: string) =>
 beforeAll(async () => {
   ({ db } = await openTestDb());
   spacesSvc = new SpacesService(db);
-  const pagesSvc = new PagesService(db, spacesSvc, new NotificationsService(db, new InAppChannel()));
-  uc = new PageUseCases(pagesSvc, new AuditService(db), collab as never, { notify } as never, spacesSvc, db, { embed } as never);
+  const pagesSvc = new PagesService(db, spacesSvc, new PageAccessService(db, spacesSvc), new NotificationsService(db, new InAppChannel()));
+  uc = new PageUseCases(pagesSvc, new AuditService(db), collab as never, { notify } as never, new PageAccessService(db, spacesSvc), db, { embed } as never);
 });
 afterAll(closeTestDb);
 beforeEach(async () => {

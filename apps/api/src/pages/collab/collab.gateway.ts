@@ -11,10 +11,10 @@ import { RevocationBus } from '../../common/revocation.bus';
 import { DB, type Db } from '../../db/db.module';
 import { pageRealtime, pageVersions, pages } from '../../db/schema';
 import { SettingsService } from '../../settings/settings.service';
-import { SpacesService } from '../../spaces/spaces.service';
 import { UsersService } from '../../users/users.service';
 import { MentionMailService } from '../../mail/mention-mail.service';
 import { scanMentions, type MentionOutcome } from '../../notifications/notifications.service';
+import { PageAccessService } from '../page-access.service';
 import { PagesService } from '../pages.service';
 import { blockedReason, saveBlockedReason, shouldSaveVersion, type SaveDecision, type SaveTrigger } from '../domain/realtime';
 import { docFromYDoc, mentionSites, yDocFromDoc } from '../domain/ydoc';
@@ -205,7 +205,7 @@ export class CollabGateway implements OnModuleInit, OnModuleDestroy {
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(APP_ENV) private readonly env: AppEnvToken,
-    private readonly spaces: SpacesService,
+    private readonly access: PageAccessService,
     private readonly users: UsersService,
     private readonly pagesSvc: PagesService,
     private readonly audit: AuditService,
@@ -313,11 +313,10 @@ export class CollabGateway implements OnModuleInit, OnModuleDestroy {
       if (!user || user.status !== 'active' || user.mustChangePassword) return deny();
       const principal: Principal = { id: user.id, role: user.role as Principal['role'] };
 
-      const page = await this.db.query.pages.findFirst({ where: and(eq(pages.id, pageId), isNull(pages.deletedAt)) });
-      if (!page) return deny();
-      // **쓰기 권한이다.** 읽기만 되는 사람은 실시간 편집에 들어오지 못한다 (FR-703)
-      const ctx = await this.spaces.context(page.spaceId, principal);
-      if (!ctx.access.canWrite) return deny();
+      // **쓰기 권한이다.** 읽기만 되는 사람은 실시간 편집에 들어오지 못한다 (FR-703). 없는 페이지와 볼 수 없는 페이지도 같은 거절이다
+      const ctx = await this.access.find(pageId, principal);
+      if (!ctx?.access.canWrite) return deny();
+      const page = ctx.page;
       // **옛 화면은 붙이지 않는다** (P22 H절) — 배포 전에 연 화면의 편집기는 모르는 노드를 문서에서 지우고, 그 삭제가 모두에게 간다. 그 화면은
       // "연결이 끊겼다 — 복사한 뒤 새로고침한다"를 보인다
       if (readEditorSchema(req.url) < DOCUMENT_SCHEMA_VERSION) return deny();
@@ -829,7 +828,7 @@ export class CollabGateway implements OnModuleInit, OnModuleDestroy {
   private async sweep(): Promise<void> {
     const now = Date.now();
     for (const [pageId, room] of [...this.rooms.entries()]) {
-      await this.recheck(room).catch((e: unknown) => this.log.warn(logLine('collab.recheck_failed', '권한 재판정 실패', { pageId }, e)));
+      await this.recheck(pageId, room).catch((e: unknown) => this.log.warn(logLine('collab.recheck_failed', '권한 재판정 실패', { pageId }, e)));
 
       // **아무도 없고 남길 것도 없는 방은 치운다.** 업그레이드는 통과했는데 연결이
       // 곧바로 끊겨 `join`에 닿지 못한 방이 여기 남는다 (P6 코드 리뷰 14)
@@ -854,7 +853,7 @@ export class CollabGateway implements OnModuleInit, OnModuleDestroy {
    * **오류가 나면 끊지 않는다.** DB가 잠깐 흔들렸다고 편집을 끊으면 그쪽이 더 나쁘다 —
    * 다음 주기에 다시 본다.
    */
-  private async recheck(room: Room): Promise<void> {
+  private async recheck(pageId: string, room: Room): Promise<void> {
     const now = Date.now();
     for (const m of [...room.members]) {
       if (!dueForRecheck(m.lastCheckedAt, now, this.env.WF_COLLAB_RECHECK_MS)) continue;
@@ -863,12 +862,9 @@ export class CollabGateway implements OnModuleInit, OnModuleDestroy {
       const user = live ? await this.users.findById(live.userId) : null;
       let canWrite = false;
       if (user && user.status === 'active') {
-        try {
-          canWrite = (await this.spaces.context(m.spaceId, { id: user.id, role: user.role as Principal['role'] })).access.canWrite;
-        } catch {
-          // 스페이스가 사라졌거나 읽기조차 안 된다 — `context`가 404를 던진다
-          canWrite = false;
-        }
+        // 페이지나 스페이스가 사라졌거나 읽기조차 안 되면 `null`이다. DB 오류는 던져진다 — 그때는 끊지 않는다(위)
+        const ctx = await this.access.find(pageId, { id: user.id, role: user.role as Principal['role'] });
+        canWrite = ctx?.access.canWrite === true;
       }
       const reason = revocationReason({
         sessionAlive: live !== null,

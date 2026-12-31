@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AuditService } from '../audit/audit.service';
 import { auditEvents, pages, spaces } from '../db/schema';
+import { PageAccessService } from '../pages/page-access.service';
 import { SpacesService } from '../spaces/spaces.service';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../test/db';
 import { person } from '../test/people';
@@ -20,7 +21,7 @@ const rows = (action: string) => db.select().from(auditEvents).where(eq(auditEve
 beforeAll(async () => {
   ({ db } = await openTestDb());
   spacesSvc = new SpacesService(db);
-  uc = new TrashUseCases(new TrashService(db, spacesSvc), new AuditService(db), db);
+  uc = new TrashUseCases(new TrashService(db, new PageAccessService(db, spacesSvc)), new AuditService(db), db);
 });
 afterAll(closeTestDb);
 beforeEach(() => resetTables(db));

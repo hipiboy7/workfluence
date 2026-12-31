@@ -25,6 +25,7 @@ import { CurrentUser, type SessionUser } from '../auth/auth.guard';
 import { metaOf } from '../common/request-meta';
 import { UuidPipe } from '../common/uuid.pipe';
 import { ZodPipe } from '../common/zod.pipe';
+import { PageAccessService } from '../pages/page-access.service';
 import { PagesService } from '../pages/pages.service';
 import { PageUseCases } from '../pages/pages.usecases';
 import { CollabGateway } from '../pages/collab/collab.gateway';
@@ -53,6 +54,7 @@ export class V1PagesController {
     private readonly pages: PagesService,
     private readonly uc: PageUseCases,
     private readonly spaces: SpacesService,
+    private readonly access: PageAccessService,
     @Inject(CollabGateway) private readonly live: LiveEditing,
     @Inject(UsersService) private readonly users: UserLookup,
   ) {}
@@ -81,8 +83,8 @@ export class V1PagesController {
    * 쓸 수 없는 사람에게 "누가 편집 중"이라는 사실보다 403이 먼저다
    */
   private async assertWritableNow(id: string, me: SessionUser): Promise<Awaited<ReturnType<PagesService['get']>>> {
+    await this.access.assertWrite(id, me);
     const page = await this.pages.get(id, me);
-    await this.spaces.assertWrite(page.spaceId, me);
     if (this.live.hasLiveEditors(id)) {
       throw new ConflictException({
         code: 'PAGE_BEING_EDITED',

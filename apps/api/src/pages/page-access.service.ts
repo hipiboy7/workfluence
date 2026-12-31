@@ -17,7 +17,7 @@ const NOT_FOUND: Readonly<Record<PageState, string>> = { live: '페이지를 찾
  * **페이지를 다루는 길의 창구 하나** (P23_설계서_Restrict D.1). B등급 — 실제 PostgreSQL로 통합 테스트한다.
  *
  * 페이지 id를 받는 곳은 모두 여기를 지난다 — `SpacesService.context`·`assertWrite`를 페이지의 스페이스로 직접 부르면 페이지의 제한을 보지 않는다.
- * `page-access.routes.integration.spec.ts`가 그런 줄이 남아 있으면 실패한다. 판정은 `shared`의 `pageAccess`가 하고 여기는 데이터를 모은다.
+ * `page-access.spec.ts`가 그런 줄이 남아 있으면 실패한다. 판정은 `shared`의 `pageAccess`가 하고 여기는 데이터를 모은다.
  *
  * `PagesService`와 따로 둔다 — 첨부·댓글·라벨·휴지통이 `PagesService`를 끌어오지 않게.
  */

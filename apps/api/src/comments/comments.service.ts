@@ -3,9 +3,9 @@ import { can, stampSchemaVersion, type CommentView, type CreateCommentDto, type 
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import { DB, type Db } from '../db/db.module';
 import type { MentionOutcome } from '../notifications/notifications.service';
-import { comments, pages, users, type CommentRow, type PageRow } from '../db/schema';
+import { comments, users, type CommentRow } from '../db/schema';
 import { NotificationsService } from '../notifications/notifications.service';
-import { SpacesService } from '../spaces/spaces.service';
+import { PageAccessService } from '../pages/page-access.service';
 
 /**
  * 댓글 (P3_설계서_Content 5절, FR-420~424).
@@ -17,15 +17,9 @@ import { SpacesService } from '../spaces/spaces.service';
 export class CommentsService {
   constructor(
     @Inject(DB) private readonly db: Db,
-    private readonly spaces: SpacesService,
+    private readonly access: PageAccessService,
     private readonly notifications: NotificationsService,
   ) {}
-
-  private async page(pageId: string, tx: Db): Promise<PageRow> {
-    const row = await tx.query.pages.findFirst({ where: and(eq(pages.id, pageId), isNull(pages.deletedAt)) });
-    if (!row) throw new NotFoundException('페이지를 찾을 수 없다');
-    return row;
-  }
 
   private async view(row: CommentRow, principal: Principal, canModerate: boolean, tx: Db): Promise<CommentView> {
     const who = await tx.query.users.findFirst({ where: eq(users.id, row.createdBy) });
@@ -43,14 +37,13 @@ export class CommentsService {
     };
   }
 
-  /** 지울 수 있는 사람: 작성자 본인 또는 그 스페이스에 쓸 수 있는 `page.delete` 권한자 (FR-422) */
+  /** 지울 수 있는 사람: 작성자 본인 또는 그 페이지를 고칠 수 있는 `page.delete` 권한자 (FR-422) */
   private moderates(access: { canWrite: boolean }, principal: Principal): boolean {
     return access.canWrite && can(principal, 'page.delete');
   }
 
   async list(pageId: string, principal: Principal, tx: Db = this.db): Promise<CommentView[]> {
-    const page = await this.page(pageId, tx);
-    const ctx = await this.spaces.context(page.spaceId, principal, tx); // 읽을 수 없으면 404
+    const ctx = await this.access.context(pageId, principal, tx); // 읽을 수 없으면 404
     const rows = await tx.query.comments.findMany({
       where: and(eq(comments.pageId, pageId), isNull(comments.deletedAt)),
       orderBy: asc(comments.createdAt),
@@ -60,8 +53,7 @@ export class CommentsService {
   }
 
   async create(pageId: string, dto: CreateCommentDto, principal: Principal, tx: Db = this.db, onMentions?: (m: MentionOutcome) => void): Promise<CommentView> {
-    const page = await this.page(pageId, tx);
-    const ctx = await this.spaces.assertWrite(page.spaceId, principal, tx);
+    const ctx = await this.access.assertComment(pageId, principal, tx);
 
     if (dto.parentId) {
       const parent = await tx.query.comments.findFirst({ where: and(eq(comments.id, dto.parentId), isNull(comments.deletedAt)) });
@@ -78,7 +70,7 @@ export class CommentsService {
     // 멘션 알림은 **같은 트랜잭션**이다 — 댓글이 롤백되면 알림도 롤백돼야 한다.
     // **메일만 밖으로 뺀다** (FR-754): 부른 사람들을 호출부에 넘기고 커밋 뒤에 보낸다
     const mentions = await this.notifications.notifyMentions(
-      { doc: dto.body, pageId, commentId: row.id, spaceId: page.spaceId, actorId: principal.id },
+      { doc: dto.body, pageId, commentId: row.id, spaceId: ctx.page.spaceId, actorId: principal.id },
       tx,
     );
     onMentions?.(mentions);
@@ -89,8 +81,7 @@ export class CommentsService {
   async update(id: string, dto: UpdateCommentDto, principal: Principal, tx: Db = this.db): Promise<CommentView> {
     const row = await tx.query.comments.findFirst({ where: and(eq(comments.id, id), isNull(comments.deletedAt)) });
     if (!row) throw new NotFoundException('댓글을 찾을 수 없다');
-    const page = await this.page(row.pageId, tx);
-    const ctx = await this.spaces.assertWrite(page.spaceId, principal, tx);
+    const ctx = await this.access.assertComment(row.pageId, principal, tx);
     if (row.createdBy !== principal.id) throw new ForbiddenException('남의 댓글은 고칠 수 없다');
 
     const [next] = await tx
@@ -104,9 +95,8 @@ export class CommentsService {
   async remove(id: string, principal: Principal, tx: Db = this.db): Promise<CommentRow> {
     const row = await tx.query.comments.findFirst({ where: and(eq(comments.id, id), isNull(comments.deletedAt)) });
     if (!row) throw new NotFoundException('댓글을 찾을 수 없다');
-    const page = await this.page(row.pageId, tx);
     // 중지된 스페이스에서는 작성자도 지우지 못한다 — 판정을 두 벌로 만들지 않는다 (P3 자체 점검 #4)
-    const ctx = await this.spaces.assertWrite(page.spaceId, principal, tx);
+    const ctx = await this.access.assertComment(row.pageId, principal, tx);
     if (row.createdBy !== principal.id && !this.moderates(ctx.access, principal)) {
       throw new ForbiddenException('이 댓글을 지울 권한이 없다');
     }

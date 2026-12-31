@@ -5,6 +5,7 @@ import { v1PageQuery, v1TemplateDto, v1TemplateUpdateDto } from '@workfluence/sh
 import { AuditService } from '../audit/audit.service';
 import { auditEvents, notifications, pages, spaces } from '../db/schema';
 import { InAppChannel, NotificationsService } from '../notifications/notifications.service';
+import { PageAccessService } from '../pages/page-access.service';
 import { SpacesService } from '../spaces/spaces.service';
 import { TemplatesService } from '../templates/templates.service';
 import { TemplateUseCases } from '../templates/templates.usecases';
@@ -33,7 +34,7 @@ beforeAll(async () => {
   spacesSvc = new SpacesService(db);
   const audit = new AuditService(db);
   templates = new V1TemplatesController(new TemplatesService(db), new TemplateUseCases(new TemplatesService(db), audit, db));
-  trash = new V1TrashController(new TrashService(db, spacesSvc), new TrashUseCases(new TrashService(db, spacesSvc), audit, db));
+  trash = new V1TrashController(new TrashService(db, new PageAccessService(db, spacesSvc)), new TrashUseCases(new TrashService(db, new PageAccessService(db, spacesSvc)), audit, db));
   notes = new V1NotificationsController(new NotificationsService(db, new InAppChannel()));
 });
 afterAll(closeTestDb);

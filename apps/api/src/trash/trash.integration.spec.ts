@@ -3,6 +3,7 @@ import { PAGE_TREE_MAX_DEPTH, type Principal } from '@workfluence/shared';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { pages, spaces, users } from '../db/schema';
+import { PageAccessService } from '../pages/page-access.service';
 import { SpacesService } from '../spaces/spaces.service';
 import { closeTestDb, openTestDb, resetTables, waitForLockWaiters, type TestDb } from '../test/db';
 import { TrashService } from './trash.service';
@@ -30,7 +31,7 @@ const team = (me: Principal) => spacesSvc.create({ name: '팀', kind: 'team', ca
 beforeAll(async () => {
   ({ db } = await openTestDb());
   spacesSvc = new SpacesService(db);
-  svc = new TrashService(db, spacesSvc);
+  svc = new TrashService(db, new PageAccessService(db, spacesSvc));
 });
 afterAll(closeTestDb);
 beforeEach(() => resetTables(db));

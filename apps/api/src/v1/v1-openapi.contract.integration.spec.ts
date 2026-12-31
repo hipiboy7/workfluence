@@ -57,6 +57,7 @@ import { notifications } from '../db/schema';
 import { LabelsService } from '../labels/labels.service';
 import { LabelUseCases } from '../labels/labels.usecases';
 import { InAppChannel, NotificationsService } from '../notifications/notifications.service';
+import { PageAccessService } from '../pages/page-access.service';
 import { PagesService } from '../pages/pages.service';
 import { PageUseCases } from '../pages/pages.usecases';
 import { SearchService } from '../search/search.service';
@@ -209,16 +210,16 @@ beforeAll(async () => {
   const audit = new AuditService(db, settings);
   spacesSvc = new SpacesService(db);
   const notif = new NotificationsService(db, new InAppChannel());
-  const pagesSvc = new PagesService(db, spacesSvc, notif);
+  const pagesSvc = new PagesService(db, spacesSvc, new PageAccessService(db, spacesSvc), notif);
   const cats = new CategoryUseCases(audit, db);
-  const commentsSvc = new CommentsService(db, spacesSvc, notif);
-  const labelsSvc = new LabelsService(db, spacesSvc);
-  const attSvc = new AttachmentsService(db, new LocalDiskStorage(env), new PassThroughScanner(), env, spacesSvc, settings);
+  const commentsSvc = new CommentsService(db, new PageAccessService(db, spacesSvc), notif);
+  const labelsSvc = new LabelsService(db, new PageAccessService(db, spacesSvc));
+  const attSvc = new AttachmentsService(db, new LocalDiskStorage(env), new PassThroughScanner(), env, new PageAccessService(db, spacesSvc), settings);
   const tplSvc = new TemplatesService(db);
-  const trashSvc = new TrashService(db, spacesSvc);
+  const trashSvc = new TrashService(db, new PageAccessService(db, spacesSvc));
   const usersSvc = new UsersService(db, new SettingsService(db, loadEnv()), bus);
   c = {
-    pages: new V1PagesController(pagesSvc, new PageUseCases(pagesSvc, audit, {} as never, { notify: vi.fn() } as never, spacesSvc, db, NO_IMAGES), spacesSvc, live, usersSvc),
+    pages: new V1PagesController(pagesSvc, new PageUseCases(pagesSvc, audit, {} as never, { notify: vi.fn() } as never, new PageAccessService(db, spacesSvc), db, NO_IMAGES), spacesSvc, new PageAccessService(db, spacesSvc), live, usersSvc),
     spaces: new V1SpacesController(spacesSvc, new SpaceUseCases(spacesSvc, audit, db), cats, usersSvc),
     categories: new V1CategoriesController(cats),
     comments: new V1CommentsController(commentsSvc, new CommentUseCases(commentsSvc, audit, { notify: vi.fn().mockResolvedValue(undefined) } as never, db), usersSvc),

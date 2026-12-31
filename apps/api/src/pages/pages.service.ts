@@ -28,6 +28,7 @@ import { REINDEX_SELECT_SQL, reindexRows, type ReindexRow } from './reindex';
 import { pageVersions, pages, spaces, users, type PageRow } from '../db/schema';
 import { NotificationsService } from '../notifications/notifications.service';
 import { SpacesService } from '../spaces/spaces.service';
+import { PageAccessService } from './page-access.service';
 import { checkMove, placeAt, type TreeNode } from './domain/tree';
 import { lockTree } from './tree-lock';
 
@@ -37,7 +38,7 @@ import { lockTree } from './tree-lock';
  * - `page_versions`는 **append-only**. 수정도 복원도 새 버전이고 `current_version_no`만 옮긴다
  * - 저장 시 `baseVersionNo`가 현재와 다르면 409 (FR-322)
  * - 동시 저장은 페이지 행 `FOR UPDATE`로 줄을 세운다 (FR-323). 409 검사만으로는 경합에 뚫린다
- * - 읽기·쓰기 권한은 그 페이지가 속한 스페이스의 판정을 따른다 (FR-331)
+ * - 읽기·쓰기 권한은 `PageAccessService` 한 곳이 본다 — 스페이스의 판정을 페이지의 제한으로 좁힌다 (FR-331, P23 D.1)
  */
 
 export function toPageSummary(p: PageRow): PageSummary {
@@ -60,19 +61,12 @@ export class PagesService {
   constructor(
     @Inject(DB) private readonly db: Db,
     private readonly spaces: SpacesService,
+    private readonly access: PageAccessService,
     private readonly notifications: NotificationsService,
   ) {}
 
-  private async row(id: string, tx: Db = this.db): Promise<PageRow> {
-    const p = await tx.query.pages.findFirst({ where: and(eq(pages.id, id), isNull(pages.deletedAt)) });
-    if (!p) throw new NotFoundException('페이지를 찾을 수 없다');
-    return p;
-  }
-
   private async readable(id: string, principal: Principal): Promise<PageRow> {
-    const page = await this.row(id);
-    await this.spaces.context(page.spaceId, principal); // 볼 수 없으면 여기서 404
-    return page;
+    return (await this.access.context(id, principal)).page; // 볼 수 없으면 여기서 404
   }
 
   /** 스페이스의 페이지 트리 (삭제된 것은 빠진다 — FR-330) */
@@ -155,7 +149,7 @@ export class PagesService {
     // **트리를 바꾸는 일은 줄을 선다** (P14 D.1 — `lockTree`). 옮기기와 엇갈리면 깊이 한도를 넘거나 자리가 겹친다
     await lockTree(tx, dto.spaceId);
     await this.spaces.assertWrite(dto.spaceId, principal, tx);
-    if (dto.parentId) await this.assertParent(tx, dto.parentId, dto.spaceId, null);
+    if (dto.parentId) await this.assertParent(tx, dto.parentId, dto.spaceId, null, principal);
 
     // 형제의 맨 뒤 + 간격 — 옮기기가 이웃 사이에 끼울 틈을 남긴다 (P14 D.1, `PAGE_POSITION_GAP`)
     const [{ next }] = await tx
@@ -199,8 +193,7 @@ export class PagesService {
 
   /** 저장 (FR-322, FR-323). 호출부가 트랜잭션을 준다 — 감사 기록과 같은 트랜잭션이어야 한다 */
   async update(id: string, dto: UpdatePageDto, principal: Principal, tx: Db, onMentions?: (m: MentionOutcome) => void): Promise<PageView> {
-    const current = await this.row(id, tx);
-    await this.spaces.assertWrite(current.spaceId, principal, tx);
+    await this.access.assertWrite(id, principal, tx);
 
     // 같은 페이지의 동시 저장을 줄 세운다. 이것이 없으면 둘 다 409 검사를 통과하고
     // 같은 version_no를 쓰려다 unique 위반으로 죽는다
@@ -396,8 +389,7 @@ export class PagesService {
    * 그래야 "언제 무엇으로 되돌렸는지"가 이력에 남는다.
    */
   async restoreVersion(id: string, versionNo: number, principal: Principal, tx: Db): Promise<PageView> {
-    const current = await this.row(id, tx);
-    await this.spaces.assertWrite(current.spaceId, principal, tx);
+    await this.access.assertWrite(id, principal, tx);
     const [locked] = await tx.select().from(pages).where(and(eq(pages.id, id), isNull(pages.deletedAt))).for('update');
     if (!locked) throw new NotFoundException('페이지를 찾을 수 없다');
     const old = await tx.query.pageVersions.findFirst({ where: and(eq(pageVersions.pageId, id), eq(pageVersions.versionNo, versionNo)) });
@@ -420,13 +412,11 @@ export class PagesService {
    * 감사(`page.move`)에 적을 **어디서 어디로**를 함께 돌려준다 — 요청한 값만 적으면 실제로 놓인 자리와 옛 부모를 되짚을 수 없었다(병합 전 검토)
    */
   async move(id: string, dto: MovePageDto, principal: Principal, tx: Db): Promise<{ page: PageSummary; from: MoveEnd; to: MoveEnd & { index: number } }> {
-    const found = await this.row(id, tx);
-    await this.spaces.assertWrite(found.spaceId, principal, tx);
+    const { page: found } = await this.access.assertWrite(id, principal, tx);
     await lockTree(tx, found.spaceId);
     // 잠근 뒤 다시 읽는다 — 그 사이 지웠으면 404, 옮겼으면 그 자리가 "어디서"다. 스페이스는 바뀌지 않는다(다른 스페이스로 옮기지 않는다)
-    const page = await this.row(id, tx);
-    await this.spaces.assertWrite(page.spaceId, principal, tx);
-    if (dto.parentId) await this.assertParent(tx, dto.parentId, page.spaceId, id);
+    const { page } = await this.access.assertWrite(id, principal, tx);
+    if (dto.parentId) await this.assertParent(tx, dto.parentId, page.spaceId, id, principal);
     const siblings = await tx
       .select({ id: pages.id, position: pages.position })
       .from(pages)
@@ -465,12 +455,10 @@ export class PagesService {
 
   /** 삭제 (FR-329, FR-330). 하위가 있으면 막는다 — 고아 페이지를 만들지 않는다 */
   async softDelete(id: string, principal: Principal, tx: Db): Promise<PageRow> {
-    const found = await this.row(id, tx);
-    await this.spaces.assertWrite(found.spaceId, principal, tx);
+    const { page: found } = await this.access.assertWrite(id, principal, tx);
     // 트리를 바꾸는 일은 줄을 선다 (P14 D.1) — 지우는 부모 아래로 누가 옮기면 고아가 생긴다. 잠근 뒤 다시 읽는다(그 사이 누가 지웠을 수 있다)
     await lockTree(tx, found.spaceId);
-    const page = await this.row(id, tx);
-    await this.spaces.assertWrite(page.spaceId, principal, tx);
+    const { page } = await this.access.assertWrite(id, principal, tx);
     const children = await tx.select({ id: pages.id }).from(pages).where(and(eq(pages.parentId, id), isNull(pages.deletedAt)));
     if (children.length) throw new BadRequestException('하위 페이지가 있는 페이지는 삭제할 수 없다. 하위를 먼저 옮기거나 삭제한다');
     await tx.update(pages).set({ deletedAt: sql`now()`, updatedBy: principal.id, updatedAt: sql`now()` }).where(eq(pages.id, id));
@@ -479,9 +467,11 @@ export class PagesService {
 
   /**
    * 부모가 쓸 수 있는 것인지 본다 (FR-326~328).
-   * **판정은 A등급 `checkMove`가 한다.** 여기서는 조상 사슬과 자손 높이를 모아 넘긴다.
+   * **판정은 A등급 `checkMove`가 한다.** 여기서는 조상 사슬과 자손 높이를 모아 넘긴다. **볼 수 없는 부모는 없는 부모와 같다** (P23 D.1) —
+   * 고리·깊이로 갈라 답하기 전에 본다
    */
-  private async assertParent(tx: Db, parentId: string, spaceId: string, selfId: string | null): Promise<void> {
+  private async assertParent(tx: Db, parentId: string, spaceId: string, selfId: string | null, principal: Principal): Promise<void> {
+    if (!(await this.access.find(parentId, principal, tx))) throw new NotFoundException('부모 페이지를 찾을 수 없다');
     const ancestors: TreeNode[] = [];
     let cursor: string | null = parentId;
     // 순환된 데이터가 이미 있어도 멈추도록 한도를 둔다

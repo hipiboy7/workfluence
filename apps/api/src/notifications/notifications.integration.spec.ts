@@ -2,6 +2,7 @@ import type { DocNode, Principal } from '@workfluence/shared';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { CommentsService } from '../comments/comments.service';
+import { PageAccessService } from '../pages/page-access.service';
 import { PagesService } from '../pages/pages.service';
 import { comments, notifications, pages, spaceMembers, spaces, users } from '../db/schema';
 import { SpacesService } from '../spaces/spaces.service';
@@ -36,8 +37,8 @@ beforeAll(async () => {
   ({ db } = await openTestDb());
   spacesSvc = new SpacesService(db);
   svc = new NotificationsService(db, new InAppChannel());
-  commentsSvc = new CommentsService(db, spacesSvc, svc);
-  pagesSvc = new PagesService(db, spacesSvc, svc);
+  commentsSvc = new CommentsService(db, new PageAccessService(db, spacesSvc), svc);
+  pagesSvc = new PagesService(db, spacesSvc, new PageAccessService(db, spacesSvc), svc);
 });
 afterAll(closeTestDb);
 beforeEach(() => resetTables(db));
