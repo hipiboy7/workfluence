@@ -1,6 +1,6 @@
 import { Extension, type Editor } from '@tiptap/core';
 import type { Node as PMNode } from '@tiptap/pm/model';
-import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
+import { Plugin, PluginKey, Selection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { insertPoint } from '@tiptap/pm/transform';
 import { cleanAlt, hereOrigin, wikiImageSrc } from './richNodes';
 
@@ -65,37 +65,50 @@ function reduce(prev: UploadState, tr: Transaction): UploadState {
 
 /**
  * 블록 하나를 그 자리에 넣는다 — 글 줄 가운데면 그 줄 **아래**에(줄을 가르지 않는다), 빈 문단이면 그 문단 대신. 그 자리가 받지 않으면(목록 항목의 첫
- * 줄 등) 받는 바깥으로 나간다. 넣은 뒤의 바로 뒤 자리를 준다 — 여러 장이 차례로 들어간다. 넣을 곳이 없으면 `null`
+ * 줄 등) 받는 바깥으로 나간다. 넣은 뒤의 바로 뒤 자리를 준다 — 여러 장이 차례로 들어간다. 넣을 곳이 없으면 `null`.
+ *
+ * 문서의 맨 끝이면 빈 문단을 하나 붙인다 — 없으면 이어 쓸 자리가 없어, 이어 친 글이 방금 넣은 블록을 **갈아 치웠다**. 커서가 있던 빈 문단을 대신했으면
+ * 커서는 그 뒤의 글 줄로 간다
  */
 export function placeBlock(tr: Transaction, pos: number, node: PMNode): number | null {
+  const put = (from: number, to: number): number => {
+    const caretInside = tr.selection.empty && tr.selection.from > from && tr.selection.from < to;
+    tr.replaceWith(from, to, node);
+    const end = from + node.nodeSize;
+    if (end === tr.doc.content.size) tr.insert(end, node.type.schema.nodes.paragraph.create());
+    if (caretInside) moveAfter(tr, end);
+    return end;
+  };
   const $pos = tr.doc.resolve(Math.min(Math.max(pos, 0), tr.doc.content.size));
   if ($pos.parent.isTextblock) {
     const d = $pos.depth;
     const at = $pos.index(d - 1);
     if ($pos.parent.type.name === 'paragraph' && $pos.parent.content.size === 0 && $pos.node(d - 1).canReplaceWith(at, at + 1, node.type)) {
-      const from = $pos.before(d);
-      tr.replaceWith(from, $pos.after(d), node);
-      return from + node.nodeSize;
+      return put($pos.before(d), $pos.after(d));
     }
     for (let k = d; k > 0; k--) {
       const i = $pos.indexAfter(k - 1);
       if (!$pos.node(k - 1).canReplaceWith(i, i, node.type)) continue;
-      const from = $pos.after(k);
-      tr.insert(from, node);
-      return from + node.nodeSize;
+      return put($pos.after(k), $pos.after(k));
     }
     return null;
   }
   const from = insertPoint(tr.doc, $pos.pos, node.type);
-  if (from === null) return null;
-  tr.insert(from, node);
-  return from + node.nodeSize;
+  return from === null ? null : put(from, from);
+}
+
+/** 커서를 그 자리 뒤의 첫 글 줄로 — 없으면 그대로 둔다 */
+function moveAfter(tr: Transaction, end: number): void {
+  const next = Selection.findFrom(tr.doc.resolve(end), 1, true);
+  if (next) tr.setSelection(next);
 }
 
 /** 블록을 지금 커서 자리에 넣는다 (목차 단추) */
 export function insertBlockAtCursor(e: Editor, node: PMNode): boolean {
   const { tr, selection } = e.state;
-  if (placeBlock(tr, selection.to, node) === null) return false;
+  const end = placeBlock(tr, selection.to, node);
+  if (end === null) return false;
+  moveAfter(tr, end);
   e.view.dispatch(tr.scrollIntoView());
   return true;
 }

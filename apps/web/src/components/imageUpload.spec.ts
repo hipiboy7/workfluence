@@ -4,7 +4,7 @@ import { TextSelection } from '@tiptap/pm/state';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { validateDocument, type DocNode } from '@workfluence/shared';
 import { editorExtensions } from './extensions';
-import { ONLY_IMAGES, canUploadImages, htmlWins, insertImages, named, uploadState, type UploadImage } from './imageUpload';
+import { ONLY_IMAGES, canUploadImages, htmlWins, insertBlockAtCursor, insertImages, named, uploadState, type UploadImage } from './imageUpload';
 
 /** 그림 올리기 (P22_설계서_RichBody D.3, FR-2511). 올리는 함수는 대역이다 — 서버의 검사는 `attachments.integration.spec.ts`가 본다 */
 const src = (n: number) => `/api/attachments/${n}1111111-1111-4111-8111-111111111111`;
@@ -84,6 +84,23 @@ describe('넣을 자리', () => {
     done(src(1));
     await job;
     expect(shape(e).slice(0, 3)).toEqual(['앞', '뒤', [src(1), '화면']]);
+  });
+});
+
+describe('문서의 끝', () => {
+  it('**빈 문서에 넣고 이어 쓴 글이 넣은 것을 갈아 치우지 않는다** — 뒤에 빈 줄이 있고 커서가 거기 있다', async () => {
+    const up = uploader();
+    const e = open([p()], up);
+    at(e, 1);
+    await insertImages(e, [png('가.png'), png('나.png')], up);
+    e.commands.insertContent('이어 쓴 글');
+    expect(shape(e)).toEqual([[src(1), '가'], [src(2), '나'], '이어 쓴 글']);
+
+    const t = open([p()]);
+    at(t, 1);
+    expect(insertBlockAtCursor(t, t.schema.nodes.toc.create())).toBe(true);
+    t.commands.insertContent('이어 쓴 글');
+    expect(shape(t)).toEqual(['toc', '이어 쓴 글']);
   });
 });
 
