@@ -1,6 +1,6 @@
 import type { PageSummary } from '@workfluence/shared';
 import { describe, expect, it } from 'vitest';
-import { childrenOf, flattenTree, indentedTitle, subtreeIds } from './pageTree';
+import { childrenOf, flattenTree, indentedTitle, subtreeIds, viewRestrictedAncestors } from './pageTree';
 
 /** 트리 펼치기 (P14 D.2) — 스페이스 화면·위치 고르기·옮기기 칸이 같이 쓴다 */
 
@@ -55,5 +55,23 @@ describe('subtreeIds · childrenOf · indentedTitle', () => {
     expect(indentedTitle(rows[0])).toBe('A');
     expect(indentedTitle(rows[2])).toBe(`${'\u00a0'.repeat(4)}└ A1X`);
     expect(indentedTitle(rows[2]).startsWith(' ')).toBe(false);
+  });
+});
+
+/** 물려받는 보기 제한 (P23 FR-2607·2609) */
+describe('viewRestrictedAncestors', () => {
+  const as = (p: PageSummary, restriction: PageSummary['restriction']): PageSummary => ({ ...p, restriction });
+
+  it('가까운 상위부터 — 보기 제한만 센다. 편집 제한은 물려받지 않고, 자기가 건 것은 넣지 않는다', () => {
+    const tree = [as(page('r', null), 'view'), as(page('m', 'r'), 'edit'), as(page('n', 'm'), 'view'), as(page('x', 'n'), 'view')];
+    expect(viewRestrictedAncestors(tree, 'x').map((p) => p.id)).toEqual(['n', 'r']);
+    expect(viewRestrictedAncestors(tree, 'm').map((p) => p.id)).toEqual(['r']);
+    expect(viewRestrictedAncestors(tree, 'r')).toEqual([]);
+  });
+
+  it('부모를 잃었거나 고리가 있거나 목록에 없는 페이지여도 멈춘다', () => {
+    expect(viewRestrictedAncestors([page('lost', 'gone')], 'lost')).toEqual([]);
+    expect(viewRestrictedAncestors([as(page('x', 'y'), 'view'), as(page('y', 'x'), 'view')], 'x').map((p) => p.id)).toEqual(['y']);
+    expect(viewRestrictedAncestors([], 'x')).toEqual([]);
   });
 });

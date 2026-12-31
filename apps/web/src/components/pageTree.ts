@@ -57,6 +57,25 @@ export function subtreeIds(pages: readonly PageSummary[], rootId: string): Set<s
   return ids;
 }
 
+/**
+ * 보기 제한을 건 상위들 — **가까운 상위부터**, 자기는 넣지 않는다 (P23_설계서_Restrict E절, FR-2607·2609). 편집 제한은 물려받지 않으므로 세지
+ * 않는다. 부모를 잃었거나 돌아오는 고리가 있으면 거기서 멈춘다
+ */
+export function viewRestrictedAncestors(pages: readonly PageSummary[], id: string): PageSummary[] {
+  const byId = new Map(pages.map((p) => [p.id, p]));
+  const seen = new Set<string>([id]);
+  const out: PageSummary[] = [];
+  let parentId = byId.get(id)?.parentId ?? null;
+  while (parentId !== null && !seen.has(parentId)) {
+    seen.add(parentId);
+    const p = byId.get(parentId);
+    if (!p) break;
+    if (p.restriction === 'view') out.push(p);
+    parentId = p.parentId;
+  }
+  return out;
+}
+
 /** 그 부모 아래의 형제 — 서버의 순서 그대로 */
 export function childrenOf(pages: readonly PageSummary[], parentId: string | null): PageSummary[] {
   return pages.filter((p) => p.parentId === parentId);
