@@ -105,6 +105,8 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/pages/$PAGE_ID"
 
 본문이 마크다운 글자(`body`)로 온다. 문서 트리가 필요하면 `?format=json`, 글자만이면 `?format=text`. 스페이스의 페이지 목록(본문 없이)은 `GET /api/v1/pages`에 `space`(이름이나 id)를 쿼리로 준다.
 
+**페이지 제한.** 페이지 응답의 `restriction`은 그 페이지에 직접 건 제한이다 — `none`·`edit`(고칠 사람을 정했다)·`view`(볼 사람을 정했다). **읽기만 된다** — 걸고 푸는 것은 화면에서 한다. 상위에서 물려받은 제한은 여기 나오지 않는다. 토큰 주인이 볼 수 없는 페이지는 목록·검색에 없고, id로 부르면 없는 페이지와 같은 404 `NOT_FOUND`다.
+
 **누가 만들었나.** 페이지 읽기·목록·검색·라벨의 페이지는 만든 사람(`createdBy`·`createdByUsername`·`createdByName`)과 마지막으로 고친 사람(`updatedBy`·`updatedByUsername`·`updatedByName`), 만든 때(`createdAt`)를 함께 준다. 스페이스 목록은 만든 사람과 만든 때를, 댓글은 쓴 사람의 `authorId`·`authorUsername`을 준다. 목록은 그 사람으로 거른다 — 값은 아이디(username)나 id다:
 
 ```bash
@@ -195,7 +197,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/trash/pages"
 curl -s -X POST -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/trash/pages/$PAGE_ID/restore"
 ```
 
-지우면 휴지통으로 가고(보존 기간 안), 되살린다. 부모가 없어졌으면 맨 위로 되살리고 응답의 `movedToRoot`가 참이다.
+지우면 휴지통으로 가고(보존 기간 안), 되살린다. 부모가 없어졌으면 맨 위로 되살리고 응답의 `movedToRoot`가 참이다. 그때 상위에서 물려받던 보기 제한이 있었으면 이 페이지에 옮겨 적고 `restrictionCarried`가 참이다.
 
 ### 3.11 Crew 다루기 — 사용자 이름으로
 
@@ -362,6 +364,7 @@ ws.on('message', (data) => {
 - **비밀번호 초기화** — 위의 3.12절 까닭
 - **사내 LLM 질문·연결 관리** — 사내 LLM은 별도의 서비스가 맡고, 그 서비스가 이 API를 부르는 쪽이다. 위키 안의 LLM 질문 화면은 사람이 쓰는 기능이다
 - **토큰 발급·폐기** — 화면(세션)에서만 한다
+- **페이지 제한 걸기·풀기** — 화면에서만 한다. 응답의 `restriction`으로 읽기만 한다(3.3절)
 - **실시간 공동 편집** — 사람의 편집기가 쓴다. API로 쓰는 저장은 사람이 편집 중이면 409다. (채팅의 실시간 연결은 있다 — 3.13절)
 - **바깥 주소의 그림** — 첨부로 올린 뒤 그 `href`를 쓴다(3.8.1)
 
