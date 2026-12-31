@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ROLES, type Role } from './constants';
+import { DOCK, dockSecretProblem, dockUrlProblem } from './dock';
 import { MAIL_FORMATS, MAIL_LIMITS, mailApiUrlProblem, mailAuthHeaderProblem, mailHeaderValueProblem, publicUrlProblem } from './mail';
 
 /**
@@ -218,6 +219,35 @@ export const envSchema = z
      * 서명할 때야 알면 발급이 모두 실패한다. **바꾸면 이미 낸 토큰이 모두 죽는다**(새로 발급받는다)
      */
     WF_API_JWT_SECRET: z.union([z.literal(''), z.string().min(32, '32자 이상 (openssl rand -hex 32)')]).default(''),
+
+    // --- Phase 25: 도킹 — 'LLM 질문' 자리에 바깥의 대화 모듈 (P25_설계서_Dock FR-2800) ---
+    /** 모듈의 안쪽 주소 — `http(s)://호스트:포트`까지. **비면 도킹을 쓰지 않는다**(예전 'LLM 질문'이 그대로 뜬다) */
+    WF_DOCK_URL: z
+      .string()
+      .default('')
+      .superRefine((v, ctx) => {
+        const problem = v.trim() === '' ? null : dockUrlProblem(v);
+        if (problem) ctx.addIssue({ code: 'custom', message: problem });
+      })
+      .transform((v) => (v.trim() === '' ? '' : new URL(v.trim()).origin)),
+    /** 모듈과 함께 가진 비밀 글 — 요청마다 `X-Dock-Secret`으로 보낸다. **비밀 값** — 로그·응답·감사에 나가지 않는다. 주소가 있으면 꼭 있어야 한다(아래 `parseEnv`) */
+    WF_DOCK_SECRET: z
+      .string()
+      .default('')
+      .superRefine((v, ctx) => {
+        const problem = v === '' ? null : dockSecretProblem(v);
+        if (problem) ctx.addIssue({ code: 'custom', message: problem });
+      }),
+    /** 모듈의 응답 머리말을 기다리는 시간. 넘으면 504 — 머리말이 온 뒤에는 제한이 없다(답은 길게 흐른다) */
+    WF_DOCK_TIMEOUT_MS: intString(1_000, 600_000, 30_000),
+    /** 모듈에 닿지 못할 때 메뉴에 보일 이름 — 닿으면 모듈이 알린 이름을 쓴다 */
+    WF_DOCK_NAME: z
+      .string()
+      .max(DOCK.nameMaxChars, `${DOCK.nameMaxChars}자까지`)
+      // eslint-disable-next-line no-control-regex -- 제어 글자를 막는 것이 이 판정이다
+      .regex(/^[^\u0000-\u001F\u007F-\u009F\u2028\u2029]+$/, '줄바꿈·제어 글자를 넣지 않는다')
+      .refine((v) => v.trim().length > 0, '빈칸만 적지 않는다 — 비우면 "AI 도우미"다')
+      .default('AI 도우미'),
   })
   .strict();
 
@@ -253,6 +283,12 @@ export function parseEnv(source: Record<string, string | undefined>): AppEnv {
   // 한 값을 두 곳에 쓰면 한쪽이 새는 순간 둘 다 샌다 — 세션 쿠키 서명과 API 토큰 서명은 따로 둔다
   if (env.WF_API_JWT_SECRET && env.WF_API_JWT_SECRET === env.WF_SESSION_SECRET) {
     problems.push('WF_API_JWT_SECRET: WF_SESSION_SECRET과 다른 값이어야 한다');
+  }
+  // 도킹 — 주소만 있으면 모듈이 모든 요청을 403으로 거절한다: 메뉴는 있는데 안 되는 상태다. 기동에서 잡는다 (P25 FR-2800)
+  if (env.WF_DOCK_URL && !env.WF_DOCK_SECRET) problems.push('WF_DOCK_SECRET: WF_DOCK_URL이 있으면 값이 있어야 한다 (openssl rand -hex 32)');
+  // 비밀 글은 모듈이 그대로 안다 — 같은 값을 쓰면 모듈이 우리 세션·토큰을 서명할 수 있다
+  if (env.WF_DOCK_SECRET && (env.WF_DOCK_SECRET === env.WF_SESSION_SECRET || env.WF_DOCK_SECRET === env.WF_API_JWT_SECRET)) {
+    problems.push('WF_DOCK_SECRET: WF_SESSION_SECRET·WF_API_JWT_SECRET과 다른 값이어야 한다');
   }
   if (env.WF_ENV === 'production' && env.WF_DB_AUTO_MIGRATE) {
     problems.push('WF_DB_AUTO_MIGRATE: 운영(production)에서는 true를 허용하지 않는다');

@@ -3,6 +3,7 @@ export * from './chat';
 export * from './constants';
 export * from './env';
 export * from './diff';
+export * from './dock';
 export * from './document';
 export * from './html';
 export * from './llm';

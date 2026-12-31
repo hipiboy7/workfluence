@@ -97,6 +97,11 @@ services:
       WF_LLM_TIMEOUT_MS: ${WF_LLM_TIMEOUT_MS:-600000}
       # 공개 API (docs/spinoff/public-api) — 토큰 서명 키는 **deploy/.env에만** 둔다. 비면 공개 API가 꺼진다
       WF_API_JWT_SECRET: ${WF_API_JWT_SECRET:-}
+      # Phase 25 — 도킹(바깥의 대화 모듈, P25_설계서_Dock). 주소가 비면 쓰지 않는다. 비밀 글은 **deploy/.env에만** 둔다 — 모듈과 같은 값이다
+      WF_DOCK_URL: ${WF_DOCK_URL:-}
+      WF_DOCK_SECRET: ${WF_DOCK_SECRET:-}
+      WF_DOCK_TIMEOUT_MS: ${WF_DOCK_TIMEOUT_MS:-30000}
+      WF_DOCK_NAME: ${WF_DOCK_NAME:-}
     volumes:
       # 첨부는 컨테이너 밖에 남아야 한다. 백업 대상이기도 하다 (CLAUDE.md 8.3절)
       - attachments:/data/attachments
