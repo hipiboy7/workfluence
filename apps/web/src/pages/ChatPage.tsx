@@ -74,7 +74,15 @@ export function ChatPage() {
     () =>
       api<{ items: ChatRoomView[] }>('/api/chat/rooms')
         .then((r) => {
-          setRooms(r.items);
+          const curViewing = viewingRef.current;
+          const seenSeq = curViewing ? lastSeqOf(messagesRef.current[curViewing] ?? []) : 0;
+          // 보고 있는 방의 읽음을 이미 보낸 뒤 늦게 도착한 옛 방 목록 응답이 안 읽은 수를 되살리지 않게 한다.
+          // 아직 못 받은 새 메시지가 있으면(서버 lastSeq > seenSeq) 서버 값을 그대로 둔다
+          setRooms(
+            curViewing && seenSeq > 0
+              ? r.items.map((item) => (item.id === curViewing && item.unread > 0 && seenSeq >= item.lastSeq ? { ...item, unread: 0 } : item))
+              : r.items,
+          );
           setRoomsFailed(false);
         })
         .catch((e: unknown) => {

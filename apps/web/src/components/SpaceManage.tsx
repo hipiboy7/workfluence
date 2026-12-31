@@ -272,7 +272,7 @@ export function SpaceManage({
                 )}
               </FormRows>
               <FormActions>
-                <button type="submit" className="primary" disabled={!active}>
+                <button type="submit" disabled={!active}>
                   저장
                 </button>
                 {/* 누를 수 없는 까닭은 단추 옆에 글로도 보인다 (J.5.2) */}

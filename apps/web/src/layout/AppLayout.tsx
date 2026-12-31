@@ -4,7 +4,8 @@ import { createPortal } from 'react-dom';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { api } from '../api';
 import { useAuth } from '../auth';
-import { MenuIcon } from '../components/icons';
+import { DropdownMenu } from '../components/DropdownMenu';
+import { BrandMark, ChevronIcon, MenuIcon } from '../components/icons';
 import { ROLE_NAMES } from '../components/displayNames';
 import { NotificationBell } from '../components/NotificationBell';
 
@@ -136,7 +137,8 @@ export function AppLayout({ children }: { children?: ReactNode }) {
           <MenuIcon />
         </button>
         <Link className="brand" to="/">
-          workfluence
+          <BrandMark size={24} />
+          <span>workfluence</span>
         </Link>
         <nav className="mainnav" aria-label="주 메뉴">
           <ul>
@@ -178,15 +180,7 @@ export function AppLayout({ children }: { children?: ReactNode }) {
         </nav>
         <div className="topbar-right">
           <NotificationBell />
-          <span className="me" title={`${me.displayName}님 (${ROLE_NAMES[me.role]})`}>
-            {me.displayName}님 <span className="muted">({ROLE_NAMES[me.role]})</span>
-          </span>
-          <Link to="/account/tokens">API 토큰</Link>
-          {/* 사내 계정은 비밀번호가 없다 — IdP에서 바꾼다 (P13 FR-1471) */}
-          {me.hasPassword && <Link to="/change-password">비밀번호 변경</Link>}
-          <button type="button" onClick={() => void logout().then(() => nav('/login'))}>
-            로그아웃
-          </button>
+          <AccountMenu me={me} onLogout={() => void logout().then(() => nav('/login'))} />
         </div>
       </header>
       <div className={`app-body${collapsed ? ' side-collapsed' : ''}`}>
@@ -199,6 +193,61 @@ export function AppLayout({ children }: { children?: ReactNode }) {
         </main>
       </div>
     </SideContext.Provider>
+  );
+}
+
+/** B안 큰 문제 2: API 토큰·비밀번호 변경·로그아웃을 공용 드롭다운 메뉴(`DropdownMenu`)로 묶는다 */
+function AccountMenu({ me, onLogout }: { me: MeView; onLogout: () => void }) {
+  const { pathname } = useLocation();
+  const initial = (me.displayName || me.username).slice(0, 1);
+
+  return (
+    <DropdownMenu
+      className="account-menu"
+      triggerClassName="account-trigger"
+      triggerTitle={`${me.displayName}님 (${ROLE_NAMES[me.role]})`}
+      triggerContent={
+        <>
+          <span className="avatar-badge" aria-hidden="true">
+            {initial}
+          </span>
+          <span className="account-name">{me.displayName}님</span>
+          <ChevronIcon open={true} />
+        </>
+      }
+      menuId="account-menu-panel"
+      menuLabel="계정 메뉴"
+      resetKey={pathname}
+    >
+      {(close) => (
+        <>
+          <div className="menu-header">
+            <div className="menu-user">{me.displayName}님</div>
+            <div className="muted small">{ROLE_NAMES[me.role]}</div>
+          </div>
+          <Link role="menuitem" className="menu-item" to="/account/tokens" onClick={() => close({ restoreFocus: false })}>
+            API 토큰
+          </Link>
+          {me.hasPassword && (
+            <Link role="menuitem" className="menu-item" to="/change-password" onClick={() => close({ restoreFocus: false })}>
+              비밀번호 변경
+            </Link>
+          )}
+          <div className="menu-divider" role="separator" />
+          <button
+            role="menuitem"
+            type="button"
+            className="menu-item danger"
+            onClick={() => {
+              close({ restoreFocus: false });
+              onLogout();
+            }}
+          >
+            로그아웃
+          </button>
+        </>
+      )}
+    </DropdownMenu>
   );
 }
 

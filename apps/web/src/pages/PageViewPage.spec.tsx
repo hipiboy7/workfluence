@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
-import type { MeView, PageSummary, PageView, SpaceView } from '@workfluence/shared';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pageMarkdown, pageText, type DocNode, type MeView, type PageSummary, type PageView, type SpaceView } from '@workfluence/shared';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,18 +10,72 @@ import { TREE_CHANGED } from '../layout/SpaceSideNav';
 import { PageViewPage } from './PageViewPage';
 
 /**
- * 컴포넌트 시험 — 페이지 보기의 **하위 페이지 만들기**·**옮기기** (P14_설계서_Spaces D.2, FR-1500·1501·1505). 쓸 수 있는 사람에게만 보인다 — 보이는
- * 조건은 응답의 `access`다(P2 FR-345). 그리고 P17의 모양(설계서 J.3.5·J.6) — 머리 줄의 빵부스러기(스페이스 / 상위 페이지 / 페이지)와 조치, 글 칸의
- * 메타·넓게 보기, 탭 제목. 본문 편집기와 아래 칸들(라벨·첨부·댓글·복사)은 이 시험의 대상이 아니라 가짜로 둔다. 왼쪽 칸(페이지 트리)은 진짜다 — 틀 없이
- * 그리면 제자리에 그린다. 서버는 가짜 `fetch`다
+ * 컴포넌트 시험 — 페이지 보기 (P14 FR-1500·1501·1505 · P17 J.3.5·J.6 · F-030 시안 B).
+ * 머리 줄은 본문(.doc-main) 안에 정렬되고 자주 쓰는 조치(편집 · 하위 페이지 · 넓게 보기)와 더 보기 메뉴(내보내기 · 복사 · 옮기기 · 삭제)를 둔다.
+ * 제목(H1~H3)이 2개 이상이면 오른쪽 여백에 자동 목차("이 문서의 목차")를 그린다. 서버는 가짜 `fetch`다
  */
-vi.mock('../components/Editor', () => ({ Editor: () => <div>본문</div>, EMPTY_DOC: { type: 'doc', content: [] } }));
+function renderMockHeadings(node: DocNode | undefined): { level: number; text: string }[] {
+  const out: { level: number; text: string }[] = [];
+  const plain = (n: DocNode): string => (typeof n.text === 'string' ? n.text : (n.content ?? []).map(plain).join(''));
+  const walk = (n: DocNode) => {
+    if (n.type === 'heading') {
+      const level = Number((n.attrs as { level?: number } | undefined)?.level ?? 2);
+      out.push({ level, text: plain(n) });
+      return;
+    }
+    for (const c of n.content ?? []) walk(c);
+  };
+  if (node) walk(node);
+  return out;
+}
+
+let mockCommentHeading = false;
+
+vi.mock('../components/Editor', () => ({
+  Editor: ({ value }: { value?: DocNode }) => {
+    const hs = renderMockHeadings(value);
+    return (
+      <div className="editor readonly">
+        <div className="ProseMirror">
+          {hs.length === 0 ? (
+            <div>본문</div>
+          ) : (
+            hs.map((h, i) => {
+              if (h.level === 1) return <h1 key={i}>{h.text}</h1>;
+              if (h.level === 3) return <h3 key={i}>{h.text}</h3>;
+              return <h2 key={i}>{h.text}</h2>;
+            })
+          )}
+        </div>
+      </div>
+    );
+  },
+  EMPTY_DOC: { type: 'doc', content: [] },
+}));
 vi.mock('../components/Labels', () => ({ Labels: () => null }));
 vi.mock('../components/Attachments', () => ({ Attachments: () => null }));
-vi.mock('../components/Comments', () => ({ Comments: () => null }));
-vi.mock('../components/CopyButtons', () => ({ CopyButtons: () => null }));
+vi.mock('../components/Comments', () => ({
+  Comments: () =>
+    mockCommentHeading ? (
+      <section aria-label="댓글">
+        <div className="editor readonly">
+          <div className="ProseMirror">
+            <h2>댓글 안 제목</h2>
+          </div>
+        </div>
+      </section>
+    ) : null,
+}));
 vi.mock('../components/TemplateFromPage', () => ({ TemplateFromPage: () => null }));
-vi.mock('../components/MovePage', () => ({ MovePage: () => <section aria-label="페이지 옮기기">옮기기 칸</section> }));
+vi.mock('../components/MovePage', () => ({
+  MovePage: () => (
+    <section aria-label="페이지 옮기기" tabIndex={-1}>
+      <select aria-label="어디 아래로">
+        <option value="">맨 위</option>
+      </select>
+    </section>
+  ),
+}));
 
 const me: MeView = { id: 'u1', username: 'kim', displayName: '김', role: 'member', mustChangePassword: false, grants: [], hasPassword: true };
 let page: PageView;
@@ -65,6 +121,7 @@ const json = (status: number, body: unknown) =>
 beforeEach(() => {
   canWrite = true;
   pageStatus = 200;
+  mockCommentHeading = false;
   page = basePage;
   tree = [summary('p1', null, '회의록')];
   calls = [];
@@ -97,47 +154,51 @@ const renderPage = () =>
       </AuthProvider>
     </MemoryRouter>,
   );
-/** 머리 줄의 빵부스러기 — 스페이스를 읽은 뒤에 그려진다 */
 const crumbs = async () => within(await screen.findByRole('navigation', { name: '현재 위치' }));
+const openMoreMenu = async () => {
+  fireEvent.click(await screen.findByRole('button', { name: '문서 더 보기' }));
+  return screen.getByRole('menu', { name: '문서 추가 조치' });
+};
 
-describe('PageViewPage — 하위 페이지 만들기·옮기기 (FR-1505)', () => {
-  it('**쓸 수 있으면 보인다** — 하위 페이지 만들기는 그 스페이스의 새 페이지 칸으로 부모를 싣고 간다. 옮기기는 칸을 연다', async () => {
+describe('PageViewPage — 하위 페이지·옮기기 (FR-1505 · F-030)', () => {
+  it('**쓸 수 있으면 보인다** — 하위 페이지는 새 페이지 칸으로 부모를 싣고 가고, 더 보기 안의 옮기기는 칸을 연다', async () => {
     renderPage();
-    const child = await screen.findByRole('link', { name: '하위 페이지 만들기' });
+    const child = await screen.findByRole('link', { name: '하위 페이지' });
     expect(child.getAttribute('href')).toBe('/spaces/s1?parent=p1#new-page');
-    const toggle = screen.getByRole('button', { name: '옮기기' });
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(screen.queryByRole('region', { name: '페이지 옮기기' })).toBeNull();
-    fireEvent.click(toggle);
+    const menu = await openMoreMenu();
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '옮기기' }));
     expect(screen.getByRole('region', { name: '페이지 옮기기' })).toBeTruthy();
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: '옮기기' }));
-    expect(screen.queryByRole('region', { name: '페이지 옮기기' })).toBeNull();
   });
 
-  it('**쓸 수 없으면 없다** — viewer·중지된 스페이스', async () => {
+  it('**쓸 수 없으면 쓰기 조치가 없다** — viewer·중지된 스페이스', async () => {
     canWrite = false;
     renderPage();
     await screen.findByRole('heading', { name: '회의록' });
-    await screen.findByText(/버전 2/);
-    // 스페이스를 읽은 뒤에도 없다
     expect((await crumbs()).getByRole('link', { name: '운영팀' })).toBeTruthy();
-    expect(screen.queryByRole('link', { name: '하위 페이지 만들기' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '옮기기' })).toBeNull();
     expect(screen.queryByRole('link', { name: '편집' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '삭제' })).toBeNull();
+    expect(screen.queryByRole('link', { name: '하위 페이지' })).toBeNull();
+    const menu = await openMoreMenu();
+    expect(within(menu).queryByRole('menuitem', { name: '옮기기' })).toBeNull();
+    expect(within(menu).queryByRole('menuitem', { name: '삭제' })).toBeNull();
+    // 읽기 도구(내보내기·복사)는 남는다
+    expect(within(menu).getByRole('menuitem', { name: 'HTML로 내보내기' })).toBeTruthy();
   });
 });
 
-describe('PageViewPage — 머리 줄과 글 칸 (P17 J.3.5·J.6)', () => {
-  it('**머리 줄의 조치** — 편집은 주 단추 모양의 링크, 삭제는 위험 단추. 순서는 편집 · 하위 페이지 만들기 · 옮기기 · 삭제', async () => {
+describe('PageViewPage — 머리 줄 · 글 칸 · 자동 목차 (P17 J.3.5·J.6 · F-030)', () => {
+  it('**머리 줄의 조치** — 편집은 유일한 주 단추 링크, 내보내기·복사·옮기기·삭제는 더 보기 메뉴에 정리된다', async () => {
     renderPage();
     const edit = await screen.findByRole('link', { name: '편집' });
     expect(edit.getAttribute('href')).toBe('/pages/p1/edit');
-    expect(edit.className).toBe('btn primary');
-    expect(screen.getByRole('button', { name: '삭제' }).className).toBe('danger');
-    const actions = edit.parentElement!;
-    expect([...actions.children].map((el) => el.textContent)).toEqual(['편집', '하위 페이지 만들기', '옮기기', '삭제']);
+    expect(edit.className).toBe('btn primary sm');
+    const menu = await openMoreMenu();
+    const exportLink = within(menu).getByRole('menuitem', { name: 'HTML로 내보내기' });
+    expect(exportLink.getAttribute('href')).toBe('/api/pages/p1/export');
+    expect(exportLink.hasAttribute('download')).toBe(true);
+    expect(within(menu).getByRole('menuitem', { name: '텍스트 복사' })).toBeTruthy();
+    expect(within(menu).getByRole('menuitem', { name: '마크다운 복사' })).toBeTruthy();
+    expect(within(menu).getByRole('menuitem', { name: '삭제' }).className).toContain('danger');
   });
 
   it('**빵부스러기는 스페이스 / 상위 페이지들 / 지금 페이지** — 지금 페이지는 링크가 아닌 글이다', async () => {
@@ -154,7 +215,6 @@ describe('PageViewPage — 머리 줄과 글 칸 (P17 J.3.5·J.6)', () => {
     const current = nav.getByText('회의록');
     expect(current.tagName).toBe('SPAN');
     expect(current.getAttribute('aria-current')).toBe('page');
-    // 제목(heading)은 글 칸의 h1 하나다 — 왼쪽 칸의 트리는 같은 이름을 링크로만 둔다
     expect(screen.getAllByRole('heading', { name: '회의록' })).toHaveLength(1);
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('회의록');
   });
@@ -172,12 +232,12 @@ describe('PageViewPage — 머리 줄과 글 칸 (P17 J.3.5·J.6)', () => {
     expect(screen.getByRole('heading', { name: '회의록' })).toBeTruthy();
   });
 
-  it('**메타는 "버전 N · 시각 · 이력" 한 줄이고 버전은 한 곳에만 보인다**. 탭 제목은 페이지 제목', async () => {
+  it('**메타는 "버전 N · 시각 · 이력 보기" 한 줄이고 버전은 한 곳에만 보인다**. 탭 제목은 페이지 제목', async () => {
     renderPage();
     const meta = (await screen.findByText(/버전 2/)).closest('p')!;
     expect(screen.getAllByText(/버전 2/)).toHaveLength(1);
-    expect(meta.className).toBe('doc-meta');
-    expect(within(meta).getByRole('link', { name: '이력' }).getAttribute('href')).toBe('/pages/p1/history');
+    expect(meta.className).toBe('doc-meta doc-meta-b');
+    expect(within(meta).getByRole('link', { name: '이력 보기' }).getAttribute('href')).toBe('/pages/p1/history');
     expect(meta.querySelector('time')?.getAttribute('datetime')).toBe('2026-09-27T00:00:00.000Z');
     await waitFor(() => expect(document.title).toBe('회의록 - 스페이스 - workfluence'));
   });
@@ -187,15 +247,301 @@ describe('PageViewPage — 머리 줄과 글 칸 (P17 J.3.5·J.6)', () => {
     const button = await screen.findByRole('button', { name: '넓게 보기' });
     const doc = screen.getByRole('heading', { level: 1 }).parentElement!;
     expect(button.getAttribute('aria-pressed')).toBe('false');
-    expect(doc.className).toBe('doc');
+    expect(doc.className).toBe('doc doc-main');
     fireEvent.click(button);
     expect(button.getAttribute('aria-pressed')).toBe('true');
-    expect(doc.className).toBe('doc wide');
+    expect(doc.className).toBe('doc doc-main wide');
     expect(window.localStorage.getItem('wf:read-wide')).toBe('1');
-    // 내보내기는 평범한 링크다 (FR-730)
-    const exportLink = screen.getByRole('link', { name: 'HTML로 내보내기' });
-    expect(exportLink.getAttribute('href')).toBe('/api/pages/p1/export');
-    expect(exportLink.hasAttribute('download')).toBe(true);
+  });
+
+  it('**자동 문서 목차** — 제목(H1~H3)이 2개 이상이면 목차를 그리고, 넓게 보기이거나 제목이 1개 이하면 `aside`까지 감춘다 (F-030)', async () => {
+    page = {
+      ...basePage,
+      content: {
+        type: 'doc',
+        content: [
+          { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: '1. 사전 확인' }] },
+          { type: 'heading', attrs: { level: 3 }, content: [{ type: 'text', text: '세부 절차' }] },
+          { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: '2. 사후 보고' }] },
+        ],
+      },
+    };
+    renderPage();
+    const toc = await screen.findByRole('navigation', { name: '이 문서의 목차' });
+    expect(screen.getByRole('complementary', { name: '문서 목차' })).toBeTruthy();
+    expect(within(toc).getAllByRole('button').map((b) => b.textContent)).toEqual(['1. 사전 확인', '세부 절차', '2. 사후 보고']);
+    fireEvent.click(screen.getByRole('button', { name: '넓게 보기' }));
+    expect(screen.queryByRole('navigation', { name: '이 문서의 목차' })).toBeNull();
+    expect(screen.queryByRole('complementary', { name: '문서 목차' })).toBeNull();
+  });
+
+  it('**목차가 없는 페이지(제목 1개 이하)는 `aside`를 그리지 않는다**', async () => {
+    renderPage();
+    await screen.findByRole('heading', { name: '회의록' });
+    expect(screen.queryByRole('complementary', { name: '문서 목차' })).toBeNull();
+  });
+
+  it('**빈 제목과 댓글 안 제목을 건너뛰고 정확한 본문 제목으로 이동한다** — 본문 제목에는 위 막대 가림 방지 `scroll-margin-top`이 있다', async () => {
+    mockCommentHeading = true;
+    page = {
+      ...basePage,
+      content: {
+        type: 'doc',
+        content: [
+          { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: '첫 절' }] },
+          { type: 'heading', attrs: { level: 2 }, content: [] },
+          { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: '둘째 절' }] },
+        ],
+      },
+    };
+    renderPage();
+    const toc = await screen.findByRole('navigation', { name: '이 문서의 목차' });
+    expect(within(toc).getAllByRole('button').map((b) => b.textContent)).toEqual(['첫 절', '둘째 절']);
+
+    const secondHeading = screen.getByRole('heading', { level: 2, name: '둘째 절' });
+    const commentHeading = screen.getByRole('heading', { level: 2, name: '댓글 안 제목' });
+    const allH2 = screen.getAllByRole('heading', { level: 2 });
+    const emptyHeading = allH2.find((el) => el.textContent === '')!;
+    const scrollSecond = vi.fn();
+    const scrollEmpty = vi.fn();
+    const scrollComment = vi.fn();
+    secondHeading.scrollIntoView = scrollSecond;
+    emptyHeading.scrollIntoView = scrollEmpty;
+    commentHeading.scrollIntoView = scrollComment;
+
+    fireEvent.click(within(toc).getByRole('button', { name: '둘째 절' }));
+    expect(scrollSecond).toHaveBeenCalledTimes(1);
+    expect(scrollEmpty).not.toHaveBeenCalled();
+    expect(scrollComment).not.toHaveBeenCalled();
+
+    // 본문 제목이 위 막대(54px) 아래에 서도록 CSS에 scroll-margin-top이 있어야 한다
+    const css = readFileSync(resolve(__dirname, '../styles.css'), 'utf8');
+    expect(css).toMatch(/\.doc-body\s+\.ProseMirror[^}]*scroll-margin-top\s*:/);
+  });
+
+  it('**자동 목차 강조가 스크롤 위치를 따라온다** — 아래 절로 내렸다가 맨 위로 돌아오면 첫 항목으로 돌아온다', async () => {
+    page = {
+      ...basePage,
+      content: {
+        type: 'doc',
+        content: [
+          { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: '첫 절' }] },
+          { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: '둘째 절' }] },
+        ],
+      },
+    };
+    renderPage();
+    const toc = await screen.findByRole('navigation', { name: '이 문서의 목차' });
+    const hFirst = screen.getByRole('heading', { level: 2, name: '첫 절' });
+    const hSecond = screen.getByRole('heading', { level: 2, name: '둘째 절' });
+    let tops = [120, 620];
+    vi.spyOn(hFirst, 'getBoundingClientRect').mockImplementation(() => ({ top: tops[0], bottom: tops[0] + 28, left: 0, right: 0, width: 0, height: 28, x: 0, y: tops[0], toJSON: () => ({}) }));
+    vi.spyOn(hSecond, 'getBoundingClientRect').mockImplementation(() => ({ top: tops[1], bottom: tops[1] + 28, left: 0, right: 0, width: 0, height: 28, x: 0, y: tops[1], toJSON: () => ({}) }));
+
+    const btnFirst = within(toc).getByRole('button', { name: '첫 절' });
+    const btnSecond = within(toc).getByRole('button', { name: '둘째 절' });
+    expect(btnFirst.className).toContain('active');
+
+    // 둘째 절이 상단을 지나도록 스크롤
+    tops = [-300, 70];
+    fireEvent.scroll(window);
+    await waitFor(() => expect(btnSecond.className).toContain('active'));
+    expect(btnFirst.className).not.toContain('active');
+
+    // 맨 위로 복귀
+    tops = [120, 620];
+    fireEvent.scroll(window);
+    await waitFor(() => expect(btnFirst.className).toContain('active'));
+    expect(btnSecond.className).not.toContain('active');
+  });
+
+  it('**끝 가까운 항목을 누르면 직접 스크롤할 때까지 누른 강조가 유지되고, 맨 끝에 닿으면 마지막 항목이 강조된다**', async () => {
+    page = {
+      ...basePage,
+      content: {
+        type: 'doc',
+        content: [
+          { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: '첫 절' }] },
+          { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: '둘째 절' }] },
+          { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: '셋째 절' }] },
+        ],
+      },
+    };
+    const origScrollY = Object.getOwnPropertyDescriptor(window, 'scrollY');
+    const origInnerH = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+    const origScrollH = Object.getOwnPropertyDescriptor(document.documentElement, 'scrollHeight');
+    let scrollY = 0;
+    const innerH = 900;
+    const scrollH = 1600;
+    Object.defineProperty(window, 'scrollY', { configurable: true, get: () => scrollY });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, get: () => innerH });
+    Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, get: () => scrollH });
+
+    try {
+      renderPage();
+      const toc = await screen.findByRole('navigation', { name: '이 문서의 목차' });
+      const h1 = screen.getByRole('heading', { level: 2, name: '첫 절' });
+      const h2 = screen.getByRole('heading', { level: 2, name: '둘째 절' });
+      const h3 = screen.getByRole('heading', { level: 2, name: '셋째 절' });
+      // 끝 가까운 셋째 절은 기준선(96px)까지 올라오지 못하고 320px에 멈춘다
+      const tops = [-600, -100, 320];
+      vi.spyOn(h1, 'getBoundingClientRect').mockImplementation(() => ({ top: tops[0], bottom: tops[0] + 28, left: 0, right: 0, width: 0, height: 28, x: 0, y: tops[0], toJSON: () => ({}) }));
+      vi.spyOn(h2, 'getBoundingClientRect').mockImplementation(() => ({ top: tops[1], bottom: tops[1] + 28, left: 0, right: 0, width: 0, height: 28, x: 0, y: tops[1], toJSON: () => ({}) }));
+      vi.spyOn(h3, 'getBoundingClientRect').mockImplementation(() => ({ top: tops[2], bottom: tops[2] + 28, left: 0, right: 0, width: 0, height: 28, x: 0, y: tops[2], toJSON: () => ({}) }));
+      h3.scrollIntoView = vi.fn();
+
+      const btn2 = within(toc).getByRole('button', { name: '둘째 절' });
+      const btn3 = within(toc).getByRole('button', { name: '셋째 절' });
+
+      // 셋째 절 클릭 → 부드러운 스크롤 이벤트가 여러 번 와도 셋째 절 강조를 유지한다
+      fireEvent.click(btn3);
+      expect(btn3.className).toContain('active');
+      scrollY = 400;
+      fireEvent.scroll(window);
+      expect(btn3.className).toContain('active');
+      expect(btn2.className).not.toContain('active');
+
+      // 사용자가 직접 휠로 스크롤하면 잠금이 풀려 현재 위치(둘째 절)를 따라간다
+      fireEvent.wheel(window);
+      fireEvent.scroll(window);
+      await waitFor(() => expect(btn2.className).toContain('active'));
+      expect(btn3.className).not.toContain('active');
+
+      // 문서 맨 끝에 닿으면 셋째 절(마지막 항목)을 강조한다
+      scrollY = scrollH - innerH;
+      fireEvent.scroll(window);
+      await waitFor(() => expect(btn3.className).toContain('active'));
+      expect(btn2.className).not.toContain('active');
+    } finally {
+      if (origScrollY) Object.defineProperty(window, 'scrollY', origScrollY);
+      if (origInnerH) Object.defineProperty(window, 'innerHeight', origInnerH);
+      if (origScrollH) Object.defineProperty(document.documentElement, 'scrollHeight', origScrollH);
+    }
+  });
+
+  it('**더 보기 메뉴에서 텍스트 복사를 고르면 열기 단추로 초점이 돌아오고, 옮기기는 옮기기 칸으로 간다**', async () => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn(() => Promise.resolve()) }, configurable: true });
+    renderPage();
+    const trigger = await screen.findByRole('button', { name: '문서 더 보기' });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    const copyItem = within(screen.getByRole('menu', { name: '문서 추가 조치' })).getByRole('menuitem', { name: '텍스트 복사' });
+    copyItem.focus();
+    fireEvent.click(copyItem);
+    await screen.findByRole('status');
+    expect(document.activeElement).toBe(trigger);
+
+    // 옮기기는 열기 단추가 아닌 옮기기 칸 안으로 초점이 간다
+    fireEvent.click(trigger);
+    fireEvent.click(within(screen.getByRole('menu', { name: '문서 추가 조치' })).getByRole('menuitem', { name: '옮기기' }));
+    const moveRegion = await screen.findByRole('region', { name: '페이지 옮기기' });
+    await waitFor(() => expect(moveRegion.contains(document.activeElement)).toBe(true));
+  });
+
+  it('**더 보기 메뉴는 키보드(Enter·화살표·Tab·Esc)로 조작하고, 옮기기를 고르면 초점이 옮기기 칸으로 간다**', async () => {
+    renderPage();
+    const trigger = await screen.findByRole('button', { name: '문서 더 보기' });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    const menu = screen.getByRole('menu', { name: '문서 추가 조치' });
+    const items = within(menu).getAllByRole('menuitem');
+    await waitFor(() => expect(document.activeElement).toBe(items[0]));
+
+    fireEvent.keyDown(menu, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(items[1]);
+    fireEvent.keyDown(menu, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(menu, { key: 'End' });
+    expect(document.activeElement).toBe(items[items.length - 1]);
+    fireEvent.keyDown(menu, { key: 'Home' });
+    expect(document.activeElement).toBe(items[0]);
+
+    // Tab으로 빠져나가면 메뉴가 닫힌다
+    fireEvent.keyDown(menu, { key: 'Tab' });
+    expect(screen.queryByRole('menu', { name: '문서 추가 조치' })).toBeNull();
+
+    // 다시 열고 Esc로 닫으면 단추로 초점이 돌아온다
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    await waitFor(() => expect(screen.getByRole('menu', { name: '문서 추가 조치' })).toBeTruthy());
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('menu', { name: '문서 추가 조치' })).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    // 옮기기를 고르면 초점이 옮기기 칸 안으로 이동한다
+    fireEvent.click(trigger);
+    fireEvent.click(within(screen.getByRole('menu', { name: '문서 추가 조치' })).getByRole('menuitem', { name: '옮기기' }));
+    const moveRegion = await screen.findByRole('region', { name: '페이지 옮기기' });
+    await waitFor(() => expect(moveRegion.contains(document.activeElement)).toBe(true));
+  });
+
+  describe('텍스트 복사 · 마크다운 복사 (FR-1140)', () => {
+    const copyDoc: DocNode = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '본문 *별*' }] }] };
+    const stubClipboard = (writeText: (t: string) => Promise<void>) => {
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    };
+
+    it('"텍스트 복사"는 제목 + 평문을 넣고 그렇게 말한다', async () => {
+      page = { ...basePage, title: '회의록', content: copyDoc };
+      const writeText = vi.fn(() => Promise.resolve());
+      stubClipboard(writeText);
+      renderPage();
+      const menu = await openMoreMenu();
+      fireEvent.click(within(menu).getByRole('menuitem', { name: '텍스트 복사' }));
+      expect((await screen.findByRole('status')).textContent).toBe('텍스트를 복사했다.');
+      expect(writeText).toHaveBeenCalledWith(pageText('회의록', copyDoc));
+    });
+
+    it('"마크다운 복사"는 마크다운을 넣는다 — 본문의 `*`는 이스케이프된다', async () => {
+      page = { ...basePage, title: '회의록', content: copyDoc };
+      const writeText = vi.fn(() => Promise.resolve());
+      stubClipboard(writeText);
+      renderPage();
+      const menu = await openMoreMenu();
+      fireEvent.click(within(menu).getByRole('menuitem', { name: '마크다운 복사' }));
+      await screen.findByRole('status');
+      expect(writeText).toHaveBeenCalledWith(pageMarkdown('회의록', copyDoc));
+      expect(writeText.mock.calls[0]).toEqual(['# 회의록\n\n본문 \\*별\\*']);
+    });
+
+    it('**클립보드가 막히면 조용히 넘어가지 않고 말한다** — 오류 알림띠로(P17 J.5.7)', async () => {
+      page = { ...basePage, title: 't', content: copyDoc };
+      stubClipboard(() => Promise.reject(new Error('NotAllowedError')));
+      renderPage();
+      const menu = await openMoreMenu();
+      fireEvent.click(within(menu).getByRole('menuitem', { name: '텍스트 복사' }));
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toMatch(/복사하지 못했다/);
+      expect(alert.className).toBe('notice error');
+      expect(screen.queryByRole('status')).toBeNull();
+    });
+
+    it('**다시 누르면 앞의 말을 지운다** — 막혔다가 되면 오류가 남지 않는다', async () => {
+      page = { ...basePage, title: 't', content: copyDoc };
+      let allow = false;
+      stubClipboard(() => (allow ? Promise.resolve() : Promise.reject(new Error('NotAllowedError'))));
+      renderPage();
+      fireEvent.click(within(await openMoreMenu()).getByRole('menuitem', { name: '마크다운 복사' }));
+      await screen.findByRole('alert');
+      allow = true;
+      fireEvent.click(within(await openMoreMenu()).getByRole('menuitem', { name: '마크다운 복사' }));
+      expect((await screen.findByRole('status')).textContent).toBe('마크다운을 복사했다.');
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('클립보드 API가 없는 곳(안전하지 않은 출처)에서는 옛 방식으로 한 번 더 한다', async () => {
+      page = { ...basePage, title: 't', content: copyDoc };
+      Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+      const exec = vi.fn(() => true);
+      Object.defineProperty(document, 'execCommand', { value: exec, configurable: true });
+      renderPage();
+      fireEvent.click(within(await openMoreMenu()).getByRole('menuitem', { name: '텍스트 복사' }));
+      await screen.findByRole('status');
+      expect(exec).toHaveBeenCalledWith('copy');
+      expect(document.querySelector('textarea')).toBeNull();
+      exec.mockReturnValue(false);
+      fireEvent.click(within(await openMoreMenu()).getByRole('menuitem', { name: '마크다운 복사' }));
+      expect((await screen.findByRole('alert')).textContent).toMatch(/복사하지 못했다/);
+    });
   });
 
   it('**삭제는 묻지 않고 지운 뒤 스페이스로 간다** — 휴지통에서 되살린다(J.5.10). 왼쪽 칸에 트리가 바뀌었다고 알린다', async () => {
@@ -204,7 +550,8 @@ describe('PageViewPage — 머리 줄과 글 칸 (P17 J.3.5·J.6)', () => {
     window.addEventListener(TREE_CHANGED, onChanged);
     try {
       renderPage();
-      fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+      const menu = await openMoreMenu();
+      fireEvent.click(within(menu).getByRole('menuitem', { name: '삭제' }));
       expect(await screen.findByText('스페이스 화면')).toBeTruthy();
       expect(document.querySelector('dialog')).toBeNull();
       expect(calls.filter((c) => c.method === 'DELETE')).toEqual([{ method: 'DELETE', url: '/api/pages/p1' }]);
@@ -214,7 +561,7 @@ describe('PageViewPage — 머리 줄과 글 칸 (P17 J.3.5·J.6)', () => {
     }
   });
 
-  it('**트리로 다른 페이지로 가는 사이 앞 페이지의 제목·조치를 보이지 않는다** — 삭제가 옛 제목을 보인 채 새 페이지로 가지 않고, 트리의 접음은 남는다 (병합 전 검토 14)', async () => {
+  it('**트리로 다른 페이지로 가는 사이 앞 페이지의 제목·조치를 보이지 않는다** (병합 전 검토 14)', async () => {
     tree = [summary('p1', null, '회의록'), summary('p2', null, '주간 보고'), summary('p3', 'p2', '월요일')];
     const second: PageView = { ...basePage, id: 'p2', title: '주간 보고', currentVersionNo: 5 };
     let answer: (r: Response) => void = () => undefined;
@@ -225,24 +572,19 @@ describe('PageViewPage — 머리 줄과 글 칸 (P17 J.3.5·J.6)', () => {
       if (url === '/api/pages/p2') {
         calls.push({ method, url });
         if (method === 'DELETE') return Promise.resolve(json(200, { ok: true }));
-        // 둘째 페이지의 응답은 시험이 보낼 때까지 오지 않는다
         return new Promise<Response>((r) => (answer = r));
       }
       return base(input as RequestInfo, init);
     }) as unknown as typeof fetch;
     renderPage();
     await screen.findByRole('heading', { level: 1, name: '회의록' });
-    // 트리의 "주간 보고" 가지를 접어 둔다 — 페이지를 옮겨도 그대로여야 한다
     fireEvent.click(screen.getByRole('button', { name: '주간 보고 접기' }));
     expect(screen.queryByRole('link', { name: '월요일' })).toBeNull();
 
     fireEvent.click(screen.getByRole('link', { name: '주간 보고' }));
-    // 응답을 기다리는 동안 — 앞 페이지의 제목·조치·본문이 없다. 불러오는 중이다
     await waitFor(() => expect(screen.queryByRole('heading', { level: 1, name: '회의록' })).toBeNull());
-    expect(screen.queryByRole('button', { name: '삭제' })).toBeNull();
     expect(screen.queryByRole('link', { name: '편집' })).toBeNull();
     expect(screen.getByText('불러오는 중…')).toBeTruthy();
-    // 왼쪽 칸은 그대로다 — 접은 가지가 접힌 채이고 지금 페이지는 새 주소의 것이다
     expect(screen.getByRole('button', { name: '주간 보고 펼치기' }).getAttribute('aria-expanded')).toBe('false');
     expect(screen.getByRole('link', { name: '주간 보고' }).getAttribute('aria-current')).toBe('page');
     expect(calls.filter((c) => c.method === 'DELETE')).toEqual([]);
@@ -251,7 +593,8 @@ describe('PageViewPage — 머리 줄과 글 칸 (P17 J.3.5·J.6)', () => {
       answer(json(200, second));
     });
     expect(await screen.findByRole('heading', { level: 1, name: '주간 보고' })).toBeTruthy();
-    fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+    const menu = await openMoreMenu();
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '삭제' }));
     expect(await screen.findByText('스페이스 화면')).toBeTruthy();
     expect(calls.filter((c) => c.method === 'DELETE')).toEqual([{ method: 'DELETE', url: '/api/pages/p2' }]);
   });

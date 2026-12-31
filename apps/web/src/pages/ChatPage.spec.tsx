@@ -127,6 +127,83 @@ describe('대화 (FR-2403·2405)', () => {
     await waitFor(() => expect(within(nav).queryByLabelText(/안 읽은 메시지/)).toBeNull());
   });
 
+  it('**방 주소로 바로 열었을 때 늦게 도착한 방 목록 응답이 읽은 방의 안 읽은 수를 되살리지 않는다**', async () => {
+    let releaseRooms!: (r: Response) => void;
+    const heldRooms = new Promise<Response>((ok) => (releaseRooms = ok));
+    const base = globalThis.fetch;
+    globalThis.fetch = vi.fn((input: unknown, init?: RequestInit) => {
+      if (String(input) === '/api/chat/rooms' && (init?.method ?? 'GET') === 'GET') return heldRooms;
+      return base(input as RequestInfo, init);
+    }) as unknown as typeof fetch;
+
+    open(`/chat/${R1}`);
+    await pane().findByText('첫 번째');
+    await waitFor(() => expect(calls).toContainEqual({ method: 'PUT', url: `/api/chat/rooms/${R1}/read`, body: { seq: 2 } }));
+
+    // 읽음을 보낸 뒤 그 전에 떠난 방 목록 응답(unread: 2, lastSeq: 2)이 뒤늦게 도착한다
+    await act(async () => {
+      releaseRooms(json(200, { items: rooms }));
+    });
+    const nav = await screen.findByRole('navigation', { name: '채팅 방 목록' });
+    expect(within(nav).getByText('앨리스')).toBeTruthy();
+    expect(within(nav).queryByLabelText(/안 읽은 메시지/)).toBeNull();
+  });
+
+  it('**방 목록에서 눌러 열었을 때 늦게 도착한 방 목록 응답이 읽은 방의 안 읽은 수를 되살리지 않는다**', async () => {
+    let roomsCall = 0;
+    let releaseStale!: (r: Response) => void;
+    const staleRooms = new Promise<Response>((ok) => (releaseStale = ok));
+    const base = globalThis.fetch;
+    globalThis.fetch = vi.fn((input: unknown, init?: RequestInit) => {
+      if (String(input) === '/api/chat/rooms' && (init?.method ?? 'GET') === 'GET') {
+        roomsCall++;
+        if (roomsCall === 2) return staleRooms;
+      }
+      return base(input as RequestInfo, init);
+    }) as unknown as typeof fetch;
+
+    open('/chat');
+    const nav = await screen.findByRole('navigation', { name: '채팅 방 목록' });
+    expect(within(nav).getByLabelText('안 읽은 메시지 2개')).toBeTruthy();
+    hello();
+    // 방을 열기 직전에 출발한 방 목록 요청(unread: 2, lastSeq: 2)
+    sock().recv({ type: 'room', roomId: R1, change: 'members' });
+    await waitFor(() => expect(roomsCall).toBe(2));
+
+    // 목록에서 눌러 열고 읽음 전송까지 끝낸다
+    fireEvent.click(within(nav).getByRole('link', { name: /앨리스/ }));
+    await pane().findByText('첫 번째');
+    await waitFor(() => expect(calls).toContainEqual({ method: 'PUT', url: `/api/chat/rooms/${R1}/read`, body: { seq: 2 } }));
+    await waitFor(() => expect(within(nav).queryByLabelText(/안 읽은 메시지/)).toBeNull());
+
+    // 그 전에 떠난 방 목록 응답이 이제 도착한다
+    await act(async () => {
+      releaseStale(json(200, { items: rooms }));
+    });
+    expect(within(nav).queryByLabelText(/안 읽은 메시지/)).toBeNull();
+  });
+
+  it('**늦게 도착한 방 목록에 아직 못 받은 새 메시지(lastSeq > 받은 번호)가 있으면 서버의 안 읽은 수를 유지한다**', async () => {
+    let releaseRooms!: (r: Response) => void;
+    const heldRooms = new Promise<Response>((ok) => (releaseRooms = ok));
+    const base = globalThis.fetch;
+    globalThis.fetch = vi.fn((input: unknown, init?: RequestInit) => {
+      if (String(input) === '/api/chat/rooms' && (init?.method ?? 'GET') === 'GET') return heldRooms;
+      return base(input as RequestInfo, init);
+    }) as unknown as typeof fetch;
+
+    open(`/chat/${R1}`);
+    await pane().findByText('첫 번째');
+    await waitFor(() => expect(calls).toContainEqual({ method: 'PUT', url: `/api/chat/rooms/${R1}/read`, body: { seq: 2 } }));
+
+    // 서버에는 이 화면이 아직 못 받은 3번 메시지가 더 있다
+    await act(async () => {
+      releaseRooms(json(200, { items: [room(R1, { lastSeq: 3, lastMessage: msg(R1, 3, '새 글'), unread: 1 }), rooms[1]!] }));
+    });
+    const nav = await screen.findByRole('navigation', { name: '채팅 방 목록' });
+    expect(within(nav).getByLabelText('안 읽은 메시지 1개')).toBeTruthy();
+  });
+
   it('보낸 사람마다 바탕색 클래스가 다르다 — 방 안에서 겹치지 않는다', async () => {
     open(`/chat/${R1}`);
     const first = (await screen.findByText('첫 번째')).closest('li')!;

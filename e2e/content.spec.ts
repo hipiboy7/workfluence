@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { cleanup, createAdmin, createMember, newAdmin } from './fixtures';
+import { cleanup, createAdmin, createMember, createTeamSpace, newAdmin, openNewPageForm } from './fixtures';
 
 const ADMIN = newAdmin('content');
 
@@ -35,11 +35,9 @@ test('검색 → 첨부 → 댓글', async ({ page }) => {
 
   // 1) 스페이스와 페이지를 만들고 본문에 한글을 넣는다
   const spaceName = `E2E 내용 ${STAMP}`;
-  await page.goto('/');
-  await page.getByLabel('이름').fill(spaceName);
-  await page.getByRole('button', { name: '만들기', exact: true }).click();
-  await page.getByRole('link', { name: spaceName }).click();
+  await createTeamSpace(page, spaceName);
 
+  await openNewPageForm(page);
   await page.getByLabel('새 페이지 제목').fill(TITLE);
   await page.getByRole('button', { name: '만들기', exact: true }).click();
   await expect(page.getByRole('heading', { name: '페이지 편집' })).toBeVisible();
@@ -59,7 +57,7 @@ test('검색 → 첨부 → 댓글', async ({ page }) => {
   await page.getByRole('link', { name: TITLE }).click();
 
   // 3) 파일을 첨부하고 내려받는다
-  await page.getByLabel('첨부할 파일').setInputFiles({ name: '보고서.txt', mimeType: 'text/plain', buffer: Buffer.from('합성 데이터다') });
+  await page.getByLabel('파일 첨부').setInputFiles({ name: '보고서.txt', mimeType: 'text/plain', buffer: Buffer.from('합성 데이터다') });
   const link = page.getByRole('link', { name: '보고서.txt' });
   await expect(link).toBeVisible();
 
@@ -72,7 +70,7 @@ test('검색 → 첨부 → 댓글', async ({ page }) => {
   expect(await dl.text()).toBe('합성 데이터다');
 
   // 허용하지 않는 확장자는 막힌다 (FR-414)
-  await page.getByLabel('첨부할 파일').setInputFiles({ name: 'bad.exe', mimeType: 'application/pdf', buffer: Buffer.from('MZ') });
+  await page.getByLabel('파일 첨부').setInputFiles({ name: 'bad.exe', mimeType: 'application/pdf', buffer: Buffer.from('MZ') });
   await expect(page.getByRole('alert')).toContainText('허용하지 않는 확장자');
 
   // 4) 댓글과 대댓글

@@ -15,6 +15,52 @@ export async function confirmInDialog(page: Page, confirmLabel: string): Promise
   return text;
 }
 
+/** 위 막대의 사용자 계정 메뉴를 연다 (F-030 시안 B) */
+export async function openAccountMenu(page: Page) {
+  await page.locator('.topbar button[aria-haspopup="menu"]').click();
+  const menu = page.getByRole('menu', { name: '계정 메뉴' });
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
+/** 계정 메뉴에서 로그아웃한다 */
+export async function logoutFromMenu(page: Page) {
+  const menu = await openAccountMenu(page);
+  await menu.getByRole('menuitem', { name: '로그아웃' }).click();
+}
+
+/** 홈에서 팀 스페이스를 만들고 들어간다 (F-030 시안 B: 머리 단추로 폼 펼침) */
+export async function createTeamSpace(page: Page, name: string) {
+  await page.goto('/');
+  await page.getByRole('button', { name: /팀 스페이스 만들기/ }).first().click();
+  await page.getByLabel('이름').fill(name);
+  await page.getByRole('button', { name: '만들기', exact: true }).click();
+  await expect(page.getByRole('link', { name })).toBeVisible();
+  await page.getByRole('link', { name }).click();
+  await expect(page.getByRole('heading', { name })).toBeVisible();
+}
+
+/** 스페이스 첫 화면에서 새 페이지 폼을 펼친다 (문서가 비었으면 빈 상태 단추, 있으면 머리 단추) */
+export async function openNewPageForm(page: Page) {
+  const titleInput = page.getByLabel('새 페이지 제목');
+  if (await titleInput.isVisible()) return;
+  await page.getByRole('button', { name: /새 페이지/ }).first().click();
+  await expect(titleInput).toBeVisible();
+}
+
+/** 스페이스 첫 화면의 '설정' 탭(Crew·관리)으로 전환한다 (F-030 시안 B) */
+export async function openSpaceSettings(page: Page) {
+  await page.getByRole('tab', { name: '설정' }).click();
+}
+
+/** 페이지 보기의 '문서 더 보기' 메뉴를 연다 (F-030 시안 B) */
+export async function openDocMoreMenu(page: Page) {
+  await page.getByRole('button', { name: '문서 더 보기' }).click();
+  const menu = page.getByRole('menu', { name: '문서 추가 조치' });
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
 /**
  * E2E는 **자기가 필요한 상태를 직접 만든다** (P0_설계서 13절 인계, CLAUDE.md 3절).
  * 시드 계정의 비밀번호나 상태를 전제하지 않는다 — 사람이 화면에서 바꾸는 순간 테스트가 깨진다.

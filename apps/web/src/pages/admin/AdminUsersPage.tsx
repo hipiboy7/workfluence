@@ -234,163 +234,165 @@ export function AdminUsersPage() {
           <Field id="user-q" label="찾기">
             <input id="user-q" type="search" className="w-m" value={q} placeholder="아이디·이름·email" maxLength={LIST_SEARCH_MAX} onChange={(e) => setQ(e.target.value)} />
           </Field>
-          <Field id="user-status" label="상태">
-            <select id="user-status" className="w-s" value={filter} onChange={(e) => setFilter(e.target.value as UserListFilter | '')}>
-              <option value="">전체</option>
+          <div className="field">
+            <span className="field-label-text" id="user-status-label">
+              상태
+            </span>
+            <div className="seg-bar compact" role="group" aria-labelledby="user-status-label">
+              <button type="button" className={filter === '' ? 'seg-btn active' : 'seg-btn'} aria-pressed={filter === ''} onClick={() => setFilter('')}>
+                전체
+              </button>
               {USER_LIST_FILTERS.map((f) => (
-                <option key={f} value={f}>
+                <button key={f} type="button" className={filter === f ? 'seg-btn active' : 'seg-btn'} aria-pressed={filter === f} onClick={() => setFilter(f)}>
                   {STATUS_LABELS[f]}
-                </option>
+                </button>
               ))}
-            </select>
-          </Field>
+            </div>
+          </div>
         </FilterBar>
       )}
       {!loaded ? (
         !failed && <Loading />
       ) : (
-        <div className="table-scroll" tabIndex={0}>
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">아이디</th>
-                <th scope="col">이름 · email</th>
-                <th scope="col">역할</th>
-                <th scope="col">상태</th>
-                <th scope="col">위임</th>
-                <th scope="col">조치</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.length === 0 && (
+        <div className="card table-card">
+          <div className="table-scroll" tabIndex={0}>
+            <table>
+              <thead>
                 <tr>
-                  <td colSpan={6} className="empty">
-                    찾는 조건에 맞는 사람이 없다.
-                  </td>
+                  <th scope="col">아이디</th>
+                  <th scope="col">이름 · email</th>
+                  <th scope="col">역할</th>
+                  <th scope="col">상태</th>
+                  <th scope="col">위임</th>
+                  <th scope="col">조치</th>
                 </tr>
-              )}
-              {rows.map((u) => {
-                const manages = manageable(u);
-                const self = u.id === me?.id;
-                const reason = manages ? undefined : CANNOT_MANAGE;
-                return (
-                  <tr key={u.id}>
-                    <td className="break-any">{u.username}</td>
-                    {/* email은 이름 아래 — 시스템 관리자가 "이메일이 기억이 안나시나요?" 요청을 받고 본인에게 알려 주는 값이다(P19 FR-2009). 찾기 칸도 email로 찾는다 */}
-                    <td>
-                      {u.displayName}
-                      {u.email && <div className="muted small break-any">{u.email}</div>}
-                    </td>
-                    <td>
-                      <select
-                        className="w-m"
-                        value={u.role}
-                        aria-label={`${u.username} 역할`}
-                        disabled={!manages}
-                        title={reason}
-                        onChange={(e) => void act(() => api(`/api/users/${u.id}/role`, { method: 'PATCH', json: { role: e.target.value as Role } }))}
-                      >
-                        {ROLES.map((r) => (
-                          <option key={r} value={r} disabled={r !== u.role && blockedRole(u, r)}>
-                            {withCode(ROLE_NAMES[r], r)}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td>
-                      <StatusBadge kind={STATUS_KIND[u.status]}>{STATUS_LABELS[u.status]}</StatusBadge>
-                    </td>
-                    <td>
-                      {/* 그 역할이 받을 수 있는 위임만 — 관리자는 LLM 연결 관리, member는 셋, root는 없다(규칙표, P15 D.1). 역할이 바뀌면 서버가 비운다.
-                          칸마다 한 줄 — 옆으로 늘어놓으면 1280px에서 표가 넘친다 */}
-                      {DELEGABLE_ACTIONS.some((a) => DELEGATION[a].holder === u.role) ? (
-                        DELEGABLE_ACTIONS.filter((a) => DELEGATION[a].holder === u.role).map((a) => {
-                          const allowed = principal !== null && canGrant(principal, a, u.role) && manages;
-                          return (
-                            <div key={a}>
-                              <label>
-                                <input
-                                  type="checkbox"
-                                  aria-label={`${u.username} ${GRANT_LABELS[a]}`}
-                                  checked={u.grants.includes(a)}
-                                  disabled={!allowed || grantPending.has(u.id)}
-                                  title={allowed ? undefined : DELEGATION[a].grantor === 'root' ? '시스템 관리자만 주고 거둔다' : CANNOT_MANAGE}
-                                  onChange={(e) => changeGrant(u, a, e.target.checked)}
-                                />
-                                {GRANT_LABELS[a]}
-                              </label>
-                            </div>
-                          );
-                        })
-                      ) : (
-                        <span className="muted">—</span>
-                      )}
-                    </td>
-                    <td>
-                      <div className="actions">
-                        {u.status === 'pending' && (
-                          <button type="button" className="primary sm" disabled={!manages} title={reason} onClick={() => void act(() => api(`/api/users/${u.id}/approve`, { method: 'POST' }))}>
-                            승인
-                          </button>
-                        )}
-                        {u.status === 'locked' && (
-                          <button type="button" className="sm" disabled={!manages} title={reason} onClick={() => void act(() => api(`/api/users/${u.id}/unlock`, { method: 'POST' }))}>
-                            잠금 해제
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="danger sm"
-                          disabled={!manages}
-                          title={reason}
-                          onClick={() => void resetPassword(u)}
-                        >
-                          비밀번호 초기화
-                        </button>
-                        {(u.status === 'active' || u.status === 'locked') && (
-                          <button type="button" className="danger sm" disabled={!manages || self} title={self ? CANNOT_SUSPEND_SELF : reason} onClick={() => void suspend(u)}>
-                            정지
-                          </button>
-                        )}
-                        {u.status === 'suspended' && (
-                          <button
-                            type="button"
-                            className="sm"
-                            disabled={!manages}
-                            title={reason}
-                            onClick={() => void act(() => api(`/api/users/${encodeURIComponent(u.id)}/unsuspend`, { method: 'POST' }))}
-                          >
-                            정지 해제
-                          </button>
-                        )}
-                        {/* 관리자 강제 종료 (scope-definition 4.1절 #4). 서버측 세션을 파기한다 */}
-                        <button
-                          type="button"
-                          className="sm"
-                          disabled={!manages}
-                          title={reason}
-                          onClick={() =>
-                            void act(async () => {
-                              const r = await api<{ count: number }>(`/api/users/${u.id}/terminate-sessions`, { method: 'POST' });
-                              setNotice(`${u.displayName}님의 세션 ${r.count}개를 끊었다.`);
-                            })
-                          }
-                        >
-                          세션 강제 종료
-                        </button>
-                        {/* 새어 나간 토큰을 그 자리에서 죽인다 (공개 API — FR-2222). 값은 보이지 않는다 */}
-                        <button type="button" className="sm" disabled={!manages} title={reason} onClick={() => setTokenUser(u)}>
-                          API 토큰
-                        </button>
-                      </div>
-                      {/* 누를 수 없는 까닭은 글로도 보인다(J.5.2) — 관리할 수 없는 줄은 전부, 자기 줄은 정지만 */}
-                      {!manages ? <p className="muted small">{CANNOT_MANAGE}</p> : self && (u.status === 'active' || u.status === 'locked') && <p className="muted small">{CANNOT_SUSPEND_SELF}</p>}
+              </thead>
+              <tbody>
+                {rows.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="empty">
+                      찾는 조건에 맞는 사람이 없다.
                     </td>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                )}
+                {rows.map((u) => {
+                  const manages = manageable(u);
+                  const self = u.id === me?.id;
+                  const reason = manages ? undefined : CANNOT_MANAGE;
+                  return (
+                    <tr key={u.id}>
+                      {/* 긴 아이디·email은 칸 안에서 접혀 1280px에서도 표가 넘치지 않게 한다 */}
+                      <td className="mono break-any">{u.username}</td>
+                      {/* email은 이름 아래 — 시스템 관리자가 "이메일이 기억이 안나시나요?" 요청을 받고 본인에게 알려 주는 값이다(P19 FR-2009). 찾기 칸도 email로 찾는다 */}
+                      <td>
+                        <div className="cell-strong">{u.displayName}</div>
+                        {u.email && <div className="muted small break-any">{u.email}</div>}
+                      </td>
+                      <td>
+                        <select
+                          className="w-role"
+                          value={u.role}
+                          aria-label={`${u.username} 역할`}
+                          disabled={!manages}
+                          title={reason}
+                          onChange={(e) => void act(() => api(`/api/users/${u.id}/role`, { method: 'PATCH', json: { role: e.target.value as Role } }))}
+                        >
+                          {ROLES.map((r) => (
+                            <option key={r} value={r} disabled={r !== u.role && blockedRole(u, r)}>
+                              {withCode(ROLE_NAMES[r], r)}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        <StatusBadge kind={STATUS_KIND[u.status]}>{STATUS_LABELS[u.status]}</StatusBadge>
+                      </td>
+                      <td>
+                        {/* 그 역할이 받을 수 있는 위임만 — 관리자는 LLM 연결 관리, member는 셋, root는 없다(규칙표, P15 D.1). 역할이 바뀌면 서버가 비운다.
+                            칸마다 한 줄 — 옆으로 늘어놓으면 1280px에서 표가 넘친다 */}
+                        <div className="grant-list">
+                          {DELEGABLE_ACTIONS.some((a) => DELEGATION[a].holder === u.role) ? (
+                            DELEGABLE_ACTIONS.filter((a) => DELEGATION[a].holder === u.role).map((a) => {
+                              const allowed = principal !== null && canGrant(principal, a, u.role) && manages;
+                              return (
+                                <label key={a} className="grant-item">
+                                  <input
+                                    type="checkbox"
+                                    aria-label={`${u.username} ${GRANT_LABELS[a]}`}
+                                    checked={u.grants.includes(a)}
+                                    disabled={!allowed || grantPending.has(u.id)}
+                                    title={allowed ? undefined : DELEGATION[a].grantor === 'root' ? '시스템 관리자만 주고 거둔다' : CANNOT_MANAGE}
+                                    onChange={(e) => changeGrant(u, a, e.target.checked)}
+                                  />
+                                  <span>{GRANT_LABELS[a]}</span>
+                                </label>
+                              );
+                            })
+                          ) : (
+                            <span className="muted">—</span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="user-actions-cell">
+                        <div className="actions">
+                          {u.status === 'pending' && (
+                            <button type="button" className="primary sm" disabled={!manages} title={reason} onClick={() => void act(() => api(`/api/users/${u.id}/approve`, { method: 'POST' }))}>
+                              승인
+                            </button>
+                          )}
+                          {u.status === 'locked' && (
+                            <button type="button" className="sm" disabled={!manages} title={reason} onClick={() => void act(() => api(`/api/users/${u.id}/unlock`, { method: 'POST' }))}>
+                              잠금 해제
+                            </button>
+                          )}
+                          {u.status === 'suspended' && (
+                            <button
+                              type="button"
+                              className="sm"
+                              disabled={!manages}
+                              title={reason}
+                              onClick={() => void act(() => api(`/api/users/${encodeURIComponent(u.id)}/unsuspend`, { method: 'POST' }))}
+                            >
+                              정지 해제
+                            </button>
+                          )}
+                          {/* 관리자 강제 종료 (scope-definition 4.1절 #4). 서버측 세션을 파기한다 */}
+                          <button
+                            type="button"
+                            className="subtle sm"
+                            disabled={!manages}
+                            title={reason}
+                            onClick={() =>
+                              void act(async () => {
+                                const r = await api<{ count: number }>(`/api/users/${u.id}/terminate-sessions`, { method: 'POST' });
+                                setNotice(`${u.displayName}님의 세션 ${r.count}개를 끊었다.`);
+                              })
+                            }
+                          >
+                            세션 강제 종료
+                          </button>
+                          {/* 새어 나간 토큰을 그 자리에서 죽인다 (공개 API — FR-2222). 값은 보이지 않는다 */}
+                          <button type="button" className="subtle sm" disabled={!manages} title={reason} onClick={() => setTokenUser(u)}>
+                            API 토큰
+                          </button>
+                          <button type="button" className="subtle danger sm" disabled={!manages} title={reason} onClick={() => void resetPassword(u)}>
+                            비밀번호 초기화
+                          </button>
+                          {(u.status === 'active' || u.status === 'locked') && (
+                            <button type="button" className="subtle danger sm" disabled={!manages || self} title={self ? CANNOT_SUSPEND_SELF : reason} onClick={() => void suspend(u)}>
+                              정지
+                            </button>
+                          )}
+                        </div>
+                        {/* 누를 수 없는 까닭은 글로도 보인다(J.5.2) — 관리할 수 없는 줄은 전부, 자기 줄은 정지만 */}
+                        {!manages ? <p className="muted small row-note">{CANNOT_MANAGE}</p> : self && (u.status === 'active' || u.status === 'locked') && <p className="muted small row-note">{CANNOT_SUSPEND_SELF}</p>}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
       {loaded && rows.length < total && (

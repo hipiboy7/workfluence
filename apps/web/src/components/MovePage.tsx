@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { PAGE_TREE_MAX_DEPTH, type PageSummary } from '@workfluence/shared';
 import { api } from '../api';
 import { childrenOf, flattenTree, indentedTitle, subtreeIds } from './pageTree';
@@ -20,12 +20,22 @@ export function MovePage({ page, onMoved, onCancel }: { page: PageSummary; onMov
   const [index, setIndex] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const parentRef = useRef<HTMLSelectElement>(null);
+  // 메뉴에서 옮기기를 골랐을 때 트리가 그려진 직후 첫 칸("어디 아래로")으로 초점을 보낸다 (한 번만)
+  const focused = useRef(false);
 
   useEffect(() => {
     api<PageSummary[]>(`/api/pages?spaceId=${encodeURIComponent(page.spaceId)}`)
       .then(setTree)
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   }, [page.spaceId]);
+
+  useEffect(() => {
+    if (tree && !focused.current && parentRef.current) {
+      focused.current = true;
+      parentRef.current.focus();
+    }
+  }, [tree]);
 
   const blocked = useMemo(() => (tree ? subtreeIds(tree, page.id) : new Set<string>()), [tree, page.id]);
   const parents = useMemo(() => (tree ? flattenTree(tree).filter((r) => !blocked.has(r.id)) : []), [tree, blocked]);
@@ -65,6 +75,7 @@ export function MovePage({ page, onMoved, onCancel }: { page: PageSummary; onMov
           <FormRows>
             <FormRow id="mv-parent" label="어디 아래로" help={`자기 자신과 그 아래로는 옮길 수 없다. 페이지는 ${PAGE_TREE_MAX_DEPTH}단계까지 들어간다.`}>
               <select
+                ref={parentRef}
                 id="mv-parent"
                 className="w-l"
                 value={parentValue}

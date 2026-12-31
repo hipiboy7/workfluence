@@ -2,18 +2,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AttachmentView } from '@workfluence/shared';
 import { api } from '../api';
 import { useConfirm } from './ConfirmDialog';
-import { Field, Notice } from './ui';
+import { PaperclipIcon } from './icons';
+import { Notice } from './ui';
 
 const kb = (n: number) => `${Math.max(1, Math.round(n / 1024))}KB`;
 
 /**
- * 첨부 목록·올리기·내려받기 (P3_설계서_Content 3절).
+ * 첨부 목록·올리기·내려받기 (P3_설계서_Content 3절 · F-029).
  *
  * 내려받기는 **평범한 링크**다. `fetch`로 받아 Blob을 만들면 파일명·형식을 화면이 다시
  * 정해야 하는데, 그 판단은 서버 헤더에 이미 있다 (FR-417).
  *
- * 페이지 보기의 한 구획이다(P17 설계서 J.5.6). 목록은 데이터 표(J.5.5 — 파일·크기·올린 사람·조치), 올리기 칸에는 보이는 라벨 "첨부할 파일"이
- * 있다(J.7 — 예전에는 이름만 있고 보이는 라벨이 없었다). **지우기 전에 묻는다**(J.5.10) — 화면에서 되살리는 길이 없다
+ * 페이지 보기의 한 구획이다(P17 설계서 J.5.6). 이름·개수와 오른쪽 **파일 첨부** 단추를 한 줄에 두고, 목록 표(파일·크기·올린 사람·조치)는 첨부가
+ * 있을 때만 그린다. 비어 있고 쓸 수 없으면(읽기 오류가 없을 때) 구획을 그리지 않는다. **지우기 전에 묻는다**(J.5.10) — 화면에서 되살리는 길이 없다
  */
 export function Attachments({ pageId, canWrite }: { pageId: string; canWrite: boolean }) {
   const [rows, setRows] = useState<AttachmentView[]>([]);
@@ -67,14 +68,37 @@ export function Attachments({ pageId, canWrite }: { pageId: string; canWrite: bo
     }
   };
 
+  if (rows.length === 0 && !canWrite && !error) return null;
   return (
     <section className="doc-section" aria-label="첨부">
-      <h2>첨부</h2>
+      <div className="section-head">
+        <h2>첨부{rows.length > 0 && <span className="count">{rows.length}</span>}</h2>
+        {canWrite && (
+          <div className="file-pick">
+            <input
+              id="attach-file"
+              className="sr-only"
+              ref={fileRef}
+              type="file"
+              disabled={busy}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void upload(f);
+              }}
+            />
+            <label htmlFor="attach-file" className="btn">
+              <PaperclipIcon />
+              파일 첨부
+            </label>
+            <span role="status" className="muted small">
+              {busy ? '올리는 중…' : ''}
+            </span>
+          </div>
+        )}
+      </div>
       {dialog}
       {error && <Notice kind="error">{error}</Notice>}
-      {rows.length === 0 ? (
-        <p className="muted">첨부가 없다.</p>
-      ) : (
+      {rows.length > 0 && (
         <div className="table-scroll" tabIndex={0}>
           <table>
             <thead>
@@ -111,20 +135,6 @@ export function Attachments({ pageId, canWrite }: { pageId: string; canWrite: bo
             </tbody>
           </table>
         </div>
-      )}
-      {canWrite && (
-        <Field id="attach-file" label="첨부할 파일" help={busy ? '올리는 중…' : undefined}>
-          <input
-            id="attach-file"
-            ref={fileRef}
-            type="file"
-            disabled={busy}
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) void upload(f);
-            }}
-          />
-        </Field>
       )}
     </section>
   );

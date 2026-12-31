@@ -1,8 +1,15 @@
 import { CSRF_HEADER, CSRF_HEADER_VALUE, DOCUMENT_SCHEMA_VERSION } from '@workfluence/shared';
 import { expect, test, type Page } from '@playwright/test';
-import { cleanup, createAdmin, newAdmin } from './fixtures';
+import { cleanup, createAdmin, createMember, createTeamSpace, newAdmin } from './fixtures';
 
 const ROOT = newAdmin('layout');
+const LONG_STAMP = Date.now();
+const LONG_USER = {
+  username: `e2e-very-long-username-for-table-overflow-check-${LONG_STAMP}`,
+  displayName: '긴계정사용자',
+  email: `very.long.department.email.address.${LONG_STAMP}@subdomain.example.internal`,
+  password: 'E2e-Long-2026!',
+};
 
 /**
  * Phase 17 화면 전면의 기계 판정 (P17 설계서 J.8, FR-1851·1856·1860) — 사용자의 2번("모바일처럼 굉장히 좁음")과 4번("입력하는 창이 구분되어야 함")을
@@ -16,8 +23,9 @@ const ROOT = newAdmin('layout');
 
 test.beforeAll(async () => {
   await createAdmin(ROOT, 'root');
+  await createMember(LONG_USER);
 });
-test.afterAll(() => cleanup([ROOT.username]));
+test.afterAll(() => cleanup([ROOT.username, LONG_USER.username]));
 
 /** 색 문자열(rgb/rgba) → 상대 휘도 (WCAG 2.x) */
 function luminance(color: string): number {
@@ -73,18 +81,31 @@ test('PC 폭에서 모든 주요 화면이 넓고 가로로 넘치지 않으며,
 
   // 스페이스·페이지를 만든다 — 스페이스 안의 화면(트리·보기·편집·이력)을 열기 위해
   const spaceName = `E2E 레이아웃 ${Date.now()}`;
-  await page.getByLabel('이름').fill(spaceName);
-  await page.getByRole('button', { name: '만들기', exact: true }).click();
-  await page.getByRole('link', { name: spaceName }).click();
+  await createTeamSpace(page, spaceName);
   const spaceId = /\/spaces\/([0-9a-f-]+)/.exec(page.url())?.[1] ?? '';
   expect(spaceId).not.toBe('');
   const body = (text: string) => ({ type: 'paragraph', content: [{ type: 'text', text }] });
+  const heading = (level: number, text: string) => ({ type: 'heading', attrs: { level }, content: text ? [{ type: 'text', text }] : [] });
+  const filler = (n: number) => Array.from({ length: n }, (_, i) => body(`절 본문 문단 ${i + 1} — 긴 문서 스크롤과 목차 동작을 확인하기 위한 합성 문장이다. `.repeat(4)));
   const created = await page.request.post('/api/pages', {
     headers: { [CSRF_HEADER]: CSRF_HEADER_VALUE },
     data: {
       spaceId,
       title: '레이아웃 확인 문서',
-      content: { type: 'doc', attrs: { schemaVersion: DOCUMENT_SCHEMA_VERSION }, content: [body('본문 한 줄은 읽기 폭에서 접힌다. '.repeat(12)), body('둘째 문단')] },
+      content: {
+        type: 'doc',
+        attrs: { schemaVersion: DOCUMENT_SCHEMA_VERSION },
+        content: [
+          heading(2, '1. 개요'),
+          body('본문 한 줄은 읽기 폭에서 접힌다. '.repeat(12)),
+          ...filler(12),
+          heading(2, ''),
+          heading(2, '2. 세부 절차'),
+          ...filler(14),
+          heading(2, '3. 마무리'),
+          ...filler(14),
+        ],
+      },
     },
   });
   expect(created.ok()).toBe(true);
@@ -92,10 +113,10 @@ test('PC 폭에서 모든 주요 화면이 넓고 가로로 넘치지 않으며,
 
   // `ready` — 데이터가 왔다는 표시(표·목록·빈 상태·본문). 검색은 찾을 말이 없으면 칸만 있다
   const screens: { name: string; path: string; table?: boolean; ready?: string }[] = [
-    { name: 'home', path: '/', table: true, ready: 'table, .empty-state' },
-    // 팀 스페이스라 Crew 표가 있다
-    { name: 'space', path: `/spaces/${spaceId}`, table: true, ready: 'table' },
-    { name: 'page-view', path: `/pages/${pageId}`, ready: '.doc .editor' },
+    { name: 'home', path: '/', table: true, ready: '.space-grid, .empty-state' },
+    // 시안 B: 스페이스 첫 화면은 문서 목록이 기본 탭이다
+    { name: 'space', path: `/spaces/${spaceId}`, table: true, ready: '[data-space-docs]' },
+    { name: 'page-view', path: `/pages/${pageId}`, ready: '.doc-main .editor' },
     { name: 'page-edit', path: `/pages/${pageId}/edit`, ready: '.paper .editor' },
     { name: 'history', path: `/pages/${pageId}/history`, table: true, ready: '.row-list' },
     { name: 'search', path: '/search', table: true },
@@ -123,21 +144,99 @@ test('PC 폭에서 모든 주요 화면이 넓고 가로로 넘치지 않으며,
     }
   }
 
-  // 편집 화면의 두 칸 — 테두리가 종이(흰 바탕)와 3:1 이상 (4번)
+  // 편집 화면의 종이 한 장(F-030 시안 B): 제목 칸은 평소 아래 선(3:1 이상), 초점이 오면 네 변 테두리(3:1 이상)가 보인다
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(`/pages/${pageId}/edit`);
   await expect(page.getByRole('heading', { name: '페이지 편집' })).toBeVisible();
   const title = page.getByLabel('제목', { exact: true });
   const editor = page.getByRole('textbox', { name: '본문' });
   await expect(editor).toBeVisible();
-  for (const [name, el] of [
-    ['제목 칸', title],
-    ['본문 칸', editor],
-  ] as const) {
-    const { border, bg } = await el.evaluate((node) => {
-      const paper = node.closest('.paper') ?? document.body;
-      return { border: getComputedStyle(node).borderTopColor, bg: getComputedStyle(paper).backgroundColor };
-    });
-    expect(contrast(border, bg), `${name} 테두리 대비`).toBeGreaterThanOrEqual(3);
+  const restBorder = await title.evaluate((node) => {
+    const paper = node.closest('.paper') ?? document.body;
+    return { border: getComputedStyle(node).borderBottomColor, bg: getComputedStyle(paper).backgroundColor };
+  });
+  expect(contrast(restBorder.border, restBorder.bg), '제목 칸 아래 선 대비').toBeGreaterThanOrEqual(3);
+  await title.focus();
+  const focusBorder = await title.evaluate((node) => {
+    const paper = node.closest('.paper') ?? document.body;
+    return { border: getComputedStyle(node).borderTopColor, bg: getComputedStyle(paper).backgroundColor };
+  });
+  expect(contrast(focusBorder.border, focusBorder.bg), '제목 칸 초점 테두리 대비').toBeGreaterThanOrEqual(3);
+
+  // 시안 B 고침 1.1·1.2: 1440px에서 자동 목차를 누르면 제목이 위 막대 아래에 보이고, 스크롤된 상태에서도 목차가 화면 안에 남는다
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/pages/${pageId}`);
+  await settle(page, '.doc-main .editor');
+  const toc = page.getByRole('navigation', { name: '이 문서의 목차' });
+  await expect(toc).toBeVisible();
+  await toc.getByRole('button', { name: '3. 마무리' }).click();
+  const topbarBottom = (await page.locator('header.topbar').boundingBox())!.height;
+  const thirdHeading = page.locator('.doc-main .editor.readonly .ProseMirror h2', { hasText: '3. 마무리' });
+  await expect
+    .poll(async () => {
+      const box = await thirdHeading.boundingBox();
+      return box ? box.y : -1;
+    })
+    .toBeGreaterThanOrEqual(topbarBottom);
+  await expect
+    .poll(async () => {
+      const box = await thirdHeading.boundingBox();
+      return box ? box.y : 9999;
+    })
+    .toBeLessThan(300);
+  const tocBox = (await toc.boundingBox())!;
+  expect(tocBox.y, '스크롤 뒤 목차 상단이 위 막대 아래에 있음').toBeGreaterThanOrEqual(topbarBottom);
+  expect(tocBox.y + tocBox.height, '스크롤 뒤 목차가 화면 안에 있음').toBeLessThanOrEqual(900);
+
+  // 시안 B 고침 2: 1280px·1440px 사용자 관리 표가 긴 아이디·email로도 넘치지 않는다
+  for (const w of [1280, 1440]) {
+    await page.setViewportSize({ width: w, height: 900 });
+    await page.goto(`/admin/users?q=${encodeURIComponent(LONG_USER.username)}`);
+    await settle(page, 'tbody tr');
+    await expect(page.getByText(LONG_USER.username)).toBeVisible();
+    const overflow = await page.locator('.table-scroll').evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
+    expect(overflow.sw, `사용자 관리 표@${w}: scrollWidth <= clientWidth`).toBeLessThanOrEqual(overflow.cw);
   }
+
+  // 시안 B 고침 5.2: 홈 카드의 "열기 →" 자리를 눌러도 그 스페이스로 이동한다 (제목 링크 `::after`가 카드 전체를 덮으므로 좌표로 클릭)
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await settle(page, '.space-grid');
+  const card = page.locator('article.space-card', { hasText: spaceName });
+  await expect(card).toBeVisible();
+  const arrowBox = (await card.locator('.space-card-arrow').boundingBox())!;
+  await page.mouse.click(arrowBox.x + arrowBox.width / 2, arrowBox.y + arrowBox.height / 2);
+  await expect(page).toHaveURL(new RegExp(`/spaces/${spaceId}$`));
+
+  // 06 #1: 제목 60개 문서에서 목차 아래 끝이 화면 안이고, 문서 가운데로 스크롤하면 강조 항목이 목차 칸 안에 보인다
+  const sixtyContent = Array.from({ length: 60 }, (_, i) => [heading(2, `절 ${i + 1}`), body(`긴 문서 본문 문단 ${i + 1}. `.repeat(6))]).flat();
+  const created60 = await page.request.post('/api/pages', {
+    headers: { [CSRF_HEADER]: CSRF_HEADER_VALUE },
+    data: { spaceId, title: '제목 60개 목차 문서', content: { type: 'doc', attrs: { schemaVersion: DOCUMENT_SCHEMA_VERSION }, content: sixtyContent } },
+  });
+  expect(created60.ok()).toBe(true);
+  const { id: page60Id } = (await created60.json()) as { id: string };
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/pages/${page60Id}`);
+  await settle(page, '.doc-main .editor');
+  const toc60 = page.getByRole('navigation', { name: '이 문서의 목차' });
+  await expect(toc60).toBeVisible();
+  const toc60Box = (await toc60.boundingBox())!;
+  expect(toc60Box.y + toc60Box.height, '제목 60개 목차 아래 끝이 화면 안').toBeLessThanOrEqual(900);
+  // 문서 가운데로 스크롤(휠로 직접 스크롤한 것처럼 이동)
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight * 0.55));
+  await expect
+    .poll(async () => {
+      return toc60.evaluate((nav) => {
+        const active = nav.querySelector('.toc-link.active');
+        if (!active) return false;
+        const nr = nav.getBoundingClientRect();
+        const ar = active.getBoundingClientRect();
+        return ar.top >= nr.top && ar.bottom <= nr.bottom;
+      });
+    })
+    .toBe(true);
+  // 목차 가로 잘림/스크롤 없음
+  const tocOverflowX = await toc60.evaluate((nav) => ({ sw: nav.scrollWidth, cw: nav.clientWidth }));
+  expect(tocOverflowX.sw, '목차 가로 넘침 없음').toBeLessThanOrEqual(tocOverflowX.cw);
 });

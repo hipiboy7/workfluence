@@ -7,7 +7,7 @@ import { useAuth } from '../auth';
 import { CollabEditor, type CollabState } from '../components/CollabEditor';
 import { EDIT_SCROLL_MARGIN, Editor } from '../components/Editor';
 import { useBarHeightVar } from '../components/stickyBars';
-import { Breadcrumbs, Field, Loading, Notice, Page, PageHeader, StatusBadge, useDocumentTitle, useReadWide } from '../components/ui';
+import { Breadcrumbs, Loading, Notice, Page, PageHeader, StatusBadge, useDocumentTitle, useReadWide } from '../components/ui';
 import { SideSlot } from '../layout/AppLayout';
 import { SpaceSideNav } from '../layout/SpaceSideNav';
 
@@ -301,7 +301,7 @@ function PageEditorScreen() {
             <span className="muted">편집을 시작한 버전: v{page.currentVersionNo}</span>
           )}
           <span className="grow" />
-          <button type="button" className="subtle" aria-pressed={wide} onClick={toggleWide}>
+          <button type="button" className="quiet" aria-pressed={wide} onClick={toggleWide}>
             넓게 보기
           </button>
           {collab && <span className="muted">쓰는 대로 자동으로 저장된다</span>}
@@ -357,18 +357,29 @@ function PageEditorScreen() {
         )}
         {saveError && <Notice kind="error">{saveError}</Notice>}
 
-        <div className={wide ? 'paper wide' : 'paper'}>
+        {/* B안 큰 문제 3: 제목·서식 줄·본문을 종이 한 장에 놓고 안쪽 상자를 없앤다. 제목 칸은 평소 아래 선 하나, 초점이 오면 테두리다 */}
+        <div className={wide ? 'paper paper-sheet wide' : 'paper paper-sheet'}>
           {here && <Breadcrumbs items={[{ label: here.name, to: `/spaces/${page.spaceId}` }, { label: page.title }]} />}
-          <h1>{HEADING}</h1>
-          <Field id="ed-title" label="제목" required>
-            <input id="ed-title" className="title-input" value={title} onChange={(e) => setTitle(e.target.value)} />
-          </Field>
-          <div className="field">
+          <h1 className="sr-only">{HEADING}</h1>
+          <div className="sheet-title-field">
+            <label htmlFor="ed-title" className="sr-only">
+              제목
+            </label>
+            <input
+              id="ed-title"
+              className="title-input sheet-title"
+              required
+              placeholder="제목을 입력하세요"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+          </div>
+          <div className="sheet-body-field">
             {/* 편집기는 입력 요소가 아니라 `htmlFor`로 묶이지 않는다 — 편집기가 이 라벨을 `aria-labelledby`로 가리키고, 누르면 편집기로 간다 */}
-            <label id={BODY_LABEL_ID} onClick={() => bodyRef.current?.querySelector<HTMLElement>('[contenteditable="true"]')?.focus()}>
+            <label id={BODY_LABEL_ID} className="sr-only" onClick={() => bodyRef.current?.querySelector<HTMLElement>('[contenteditable="true"]')?.focus()}>
               본문
             </label>
-            {/* 서식 단추 줄은 본문 칸 바로 위 — 편집기 부품이 그린다(P19 F-013, `toolbar="full"`). 편집 줄 아래에 붙는다(A.1-17) */}
+            {/* 서식 단추 줄은 본문 바로 위 — 편집기 부품이 그린다(P19 F-013, `toolbar="full"`). 편집 줄 아래에 붙는다(A.1-17) */}
             <div ref={bodyRef}>
               {collab && me ? (
                 <CollabEditor

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { cleanup, createAdmin, createMember, newAdmin } from './fixtures';
+import { cleanup, createAdmin, createMember, createTeamSpace, newAdmin, openNewPageForm, openSpaceSettings } from './fixtures';
 
 const ADMIN = newAdmin('space');
 
@@ -33,18 +33,17 @@ test('스페이스 → Crew → 페이지 작성·편집 → 충돌 → 복원',
 
   // 1) 팀 스페이스를 만든다
   const spaceName = `E2E 공간 ${Date.now()}`;
-  await page.goto('/');
-  await page.getByLabel('이름').fill(spaceName);
-  await page.getByRole('button', { name: '만들기', exact: true }).click();
-  await expect(page.getByRole('link', { name: spaceName })).toBeVisible();
-  await page.getByRole('link', { name: spaceName }).click();
+  await createTeamSpace(page, spaceName);
 
-  // 2) Crew를 넣는다
+  // 2) Crew를 넣는다 (설정 탭)
+  await openSpaceSettings(page);
   await page.getByLabel('아이디로 Crew 추가').fill(mate.username);
   await page.getByRole('button', { name: '추가' }).click();
   await expect(page.getByText(mate.displayName)).toBeVisible();
 
-  // 3) 페이지를 만든다 → 편집 화면으로 간다
+  // 3) 페이지를 만든다 → 편집 화면으로 간다 (문서 탭)
+  await page.getByRole('tab', { name: '문서' }).click();
+  await openNewPageForm(page);
   await page.getByLabel('새 페이지 제목').fill('회의록');
   await page.getByRole('button', { name: '만들기', exact: true }).click();
   await expect(page.getByRole('heading', { name: '페이지 편집' })).toBeVisible();

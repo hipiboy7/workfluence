@@ -439,7 +439,7 @@ UUID이고 서버도 같은 함수(`isUuid`)로 받는다. 라벨은 이름이 �
 | 경로 지킴 | `apps/web/src/components/RequireUuidParam.tsx` | B | 주소의 `:id`가 식별자 모양일 때만 화면을 그린다(G절) — 판정은 서버와 같은 `isUuid` |
 | 배선 | `apps/api/src/llm/llm.module.ts` | (측정 밖) | 컨트롤러 둘(`api/llm`, `api/llm/admin/providers`)과 한 시간마다 도는 정리(`LlmSweeper`) |
 | 화면 | `apps/web/src/pages/LlmPage.tsx`·`apps/web/src/pages/LlmPromptsPage.tsx`·`apps/web/src/pages/admin/AdminLlmPage.tsx` | B | G절 |
-| 화면 부품 | `apps/web/src/components/llmStream.ts`(흐름 읽기·상태 기계, Node에서 시험)·`apps/web/src/components/CopyButtons.tsx`·`apps/web/src/components/clipboard.ts` | B | 그리기 분기는 컴포넌트 시험(J절) |
+| 화면 부품 | `apps/web/src/components/llmStream.ts`(흐름 읽기·상태 기계, Node에서 시험)·`apps/web/src/pages/PageViewPage.tsx`(텍스트·마크다운 복사 — F-030 시안 B에서 통합)·`apps/web/src/components/clipboard.ts` | B | 그리기 분기는 컴포넌트 시험(J절) |
 
 ## I. 설정 항목
 

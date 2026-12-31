@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { cleanup, createAdmin, createMember, newAdmin } from './fixtures';
+import { cleanup, createAdmin, createMember, createTeamSpace, newAdmin, openNewPageForm, openSpaceSettings } from './fixtures';
 
 const ADMIN = newAdmin('format');
 const mate = { username: `e2e-format-mate-${Date.now()}`, displayName: 'E2E 서식동료', password: 'E2e-Mate-2026!' };
@@ -32,12 +32,12 @@ test('서식 단추로 제목·굵게·목록·링크·표를 넣으면 동료�
   await login(a, ADMIN.username, ADMIN.password);
 
   const spaceName = `서식 공간 ${Date.now()}`;
-  await a.goto('/');
-  await a.getByLabel('이름').fill(spaceName);
-  await a.getByRole('button', { name: '만들기', exact: true }).click();
-  await a.getByRole('link', { name: spaceName }).click();
+  await createTeamSpace(a, spaceName);
+  await openSpaceSettings(a);
   await a.getByLabel('아이디로 Crew 추가').fill(mate.username);
   await a.getByRole('button', { name: '추가' }).click();
+  await a.getByRole('tab', { name: '문서' }).click();
+  await openNewPageForm(a);
   await a.getByLabel('새 페이지 제목').fill(`서식 문서 ${Date.now()}`);
   await a.getByRole('button', { name: '만들기', exact: true }).click();
   await expect(a.getByRole('heading', { name: '페이지 편집' })).toBeVisible();

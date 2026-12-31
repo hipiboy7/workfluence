@@ -1,7 +1,7 @@
 import { expect, request as apiRequest, test } from '@playwright/test';
 import { CSRF_HEADER, CSRF_HEADER_VALUE } from '@workfluence/shared';
 import { createServer, type Server } from 'node:http';
-import { cleanup, createAdmin, createMember, newAdmin } from './fixtures';
+import { cleanup, createAdmin, createMember, logoutFromMenu, newAdmin } from './fixtures';
 
 /**
  * **Phase 19 인수 기준 — 비밀번호를 잊었을 때** (P19_설계서_Recovery B.1·C.1, F-011). "비밀번호 찾기에서 표시 이름과 가입할 때 넣은 email을 적고 내 email로
@@ -82,7 +82,7 @@ test('내 email로 재설정 링크를 받아 새 비밀번호를 정하면 그 
   await page.getByLabel('비밀번호').fill(next);
   await page.getByRole('button', { name: '로그인' }).click();
   await expect(page).not.toHaveURL(/\/login/);
-  await page.getByRole('button', { name: '로그아웃' }).click();
+  await logoutFromMenu(page);
 
   // 같은 링크는 한 번만
   await page.goto(`/reset-password#t=${token}`);
