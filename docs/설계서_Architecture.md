@@ -86,6 +86,7 @@ workfluence/
 │   │   │   ├── trash/            [P4] 휴지통·되살리기
 │   │   │   ├── labels/           [P4] 라벨
 │   │   │   ├── templates/        [P6] 페이지 템플릿
+│   │   │   ├── import/           [P26] Confluence 내보내기 읽기 — domain/{entities,storage-format,inventory,report}.ts · export-zip.ts · sample/(합성 내보내기)
 │   │   │   ├── mail/             [P6] 메일 발송 경계 (MAIL_SENDER · mock/http). [P18] domain/{request,compose}(요청 모양·메일 글) · post(보내는 길 — 앱과 시험 명령이 함께) /
 │   │   │   │                     [P19] compose의 재설정 메일
 │   │   │   ├── llm/              [P10] 사내 LLM 질문 — domain/{secret,openai,think,conversation}.ts ·
@@ -343,6 +344,7 @@ shared  ←  api(config → db → common → 기능 모듈)
 | 23 | 페이지 제한(F-028) — 판정 `pageAccess`(공유 `permissions.ts`), 페이지를 다루는 길의 창구 `pages/page-access.service.ts`(볼 수 없으면 없는 페이지와 같은 404 — 보류 34), 목록 질의에서 거르는 `pages/hidden-pages.ts`(트리·검색·라벨·휴지통·알림), `GET`·`PUT /api/pages/:id/restriction`, `pages.restriction`과 `page_restrictions`(`0018`), 감사 `page.restrict`, 열린 편집 연결을 곧바로 다시 보는 `RevocationBus`의 `recheckPages`·`recheckSpace`, 화면 `RestrictDialog`·자물쇠·옮기기 전의 알림. 새 `WF_` 키 없음 |
 | 24 | 화면의 색·글·모양과 어둡게 보기(F-031) — 토큰 두 묶음(`styles.css` 맨 위 — 첫 묶음은 받은 값이라 통째로만 바꾼다, 둘째는 우리 보정), 테마 판정 `apps/web/src/theme.ts`(React 밖, `wf:theme-change`를 낸다), 첫 그림 전에 붙이는 `themeStart.ts`. 박힌 색과 대비는 `styles.spec.ts`가 본다. API·DB·설정 키·의존성 변경 없음 |
 | 25 | 도킹(F-032) — `dock/` 모듈(중계·살핌·멈춤·감사), 배선을 `main.ts`와 시험이 같이 쓰는 `bootstrap.ts`, 세션 판정을 가드와 중계가 같이 쓰는 `auth/session-check.ts`, 예전 LLM의 쓰기를 409로 막는 `llm/llm-write.guard.ts`, 공유 계약 `dock.ts`, 환경변수 넷(`WF_DOCK_*`), 감사 `dock.ask`, 로그 event `dock.*`, 화면 `DockPage`·`LlmBasicPage`·`dock.tsx`(상태)·`dockFrame.ts`(주고받는 글). compose의 모듈 자리는 고르지 않으면 없다. 표·의존성 변경 없음 |
+| 26 | Confluence에서 옮겨 오기(F-026, 진행 중) — `import/` 폴더: `domain/{entities,storage-format,inventory,report}.ts`(내보내기의 XML을 흘려 읽어 건수만 센다), `export-zip.ts`(ZIP을 풀지 않고 읽는다), `sample/`(합성 내보내기와 제한 케이스 — 시험과 예시가 함께 쓴다), 명령 `cli/confluence-inspect.ts`. 앱 모듈이 아니라 명령줄이고 DB를 쓰지 않는다. 의존성 `saxes`·`yauzl` |
 
 ## 11. 확장점 — 기능 하나를 더하려면 어디를 만지나
 

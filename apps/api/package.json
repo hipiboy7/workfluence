@@ -37,8 +37,10 @@
     "pino": "^10.0.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.0",
+    "saxes": "^6.0.0",
     "ws": "^8.23.0",
     "y-protocols": "^1.0.7",
+    "yauzl": "^3.4.0",
     "yjs": "^13.6.32",
     "zod": "^4.6.7"
   },
@@ -50,6 +52,7 @@
     "@types/node": "^24.0.0",
     "@types/pg": "^8.15.0",
     "@types/ws": "^8.18.1",
+    "@types/yauzl": "^3.4.0",
     "@vitest/coverage-v8": "^5.0.0",
     "concurrently": "^10.1.0",
     "drizzle-kit": "^0.31.0",

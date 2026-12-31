@@ -37,6 +37,8 @@
     "release:bundle": "pnpm build:shared && tsx scripts/release-bundle.ts",
     "release:verify": "pnpm build:shared && tsx scripts/release-verify.ts",
     "release:docker": "pnpm build:shared && tsx scripts/docker-bundle.ts",
+    "confluence:inspect": "pnpm build:shared && tsx scripts/confluence-inspect.ts",
+    "confluence:bundle": "pnpm build:shared && tsx scripts/confluence-bundle.ts",
     "load:test": "pnpm build:shared && tsx scripts/load-test.ts",
     "licenses:check": "tsx scripts/check-licenses.ts",
     "typecheck:scripts": "tsc -p tsconfig.scripts.json"
@@ -48,6 +50,7 @@
     "@types/pg": "^8.15.0",
     "argon2": "^0.45.1",
     "embedded-postgres": "17.10.0-beta.17",
+    "esbuild": "^0.28.2",
     "eslint": "^9.0.0",
     "eslint-import-resolver-typescript": "^4.0.0",
     "eslint-plugin-import-x": "^4.0.0",
