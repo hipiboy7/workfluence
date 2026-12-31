@@ -8,6 +8,7 @@ node_modules
 **/.env.*
 deploy/certs
 deploy/ca/*.pem
+deploy/dock.env
 .git
 e2e
 docs
