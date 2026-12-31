@@ -236,3 +236,24 @@ describe('지문을 본문으로 흉내 낼 수 없다 (P7 자체 확인)', () =
     expect(text).not.toContain('bold[');
   });
 });
+
+describe('그림·목차·안내 상자·할 일이 비교에 보인다 (P22 FR-2540)', () => {
+  const d = (...content: DocNode[]): DocNode => ({ type: 'doc', content });
+  const para = (text: string): DocNode => ({ type: 'paragraph', content: [{ type: 'text', text }] });
+  const tasks = (checked: boolean): DocNode => ({ type: 'taskList', content: [{ type: 'taskItem', attrs: { checked }, content: [para('배포')] }] });
+
+  it('체크를 바꾸면 ☐가 ☑로 바뀐 것으로 보인다', () => {
+    const r = diffDocs(d(tasks(false)), d(tasks(true)));
+    expect(r.modified).toBe(1);
+    expect(r.blocks[0].words).toEqual([
+      { kind: 'removed', text: '☐' },
+      { kind: 'added', text: '☑' },
+      { kind: 'same', text: '배포' },
+    ]);
+  });
+
+  it('그림·목차는 이름으로, 안내 상자는 종류와 함께', () => {
+    const r = diffDocs(d(), d({ type: 'image', attrs: { src: '/api/attachments/x', alt: '화면' } }, { type: 'image' }, { type: 'toc' }, { type: 'callout', attrs: { kind: 'danger' }, content: [para('끈다')] }));
+    expect(r.blocks.map((b) => b.after)).toEqual(['[그림: 화면]', '[그림]', '[목차]', '[경고] 끈다']);
+  });
+});

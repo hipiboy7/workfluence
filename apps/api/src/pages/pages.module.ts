@@ -12,6 +12,7 @@ import {
   type PageView,
 } from '@workfluence/shared';
 import type { Request, Response } from 'express';
+import { AttachmentsModule } from '../attachments/attachments.module';
 import { AuthGuard, CurrentUser, type SessionUser } from '../auth/auth.guard';
 import { metaOf } from '../common/request-meta';
 import { UuidPipe } from '../common/uuid.pipe';
@@ -148,6 +149,8 @@ export class PagesController {
 }
 
 @Module({
+  // HTML 내보내기가 본문의 그림을 담는다 (P22 FR-2550)
+  imports: [AttachmentsModule],
   providers: [PagesService, PageUseCases, CollabGateway],
   controllers: [PagesController],
   // 게이트웨이를 내보낸다 — `main.ts`가 HTTP 서버에 붙이고 정리 명령이 고아 상태를 지운다

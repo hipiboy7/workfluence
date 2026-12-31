@@ -1,4 +1,4 @@
-import { DOCUMENT_SCHEMA_VERSION, type DocNode } from '@workfluence/shared';
+import { DOCUMENT_SCHEMA_VERSION, EXPORT_LIMITS, type DocNode } from '@workfluence/shared';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuditService } from '../audit/audit.service';
@@ -21,6 +21,8 @@ let spacesSvc: SpacesService;
 let uc: PageUseCases;
 const META = { ip: '10.0.0.16' };
 const notify = vi.fn();
+/** 첨부를 읽는 쪽은 대역이다 — 권한·상한은 `attachments.integration.spec.ts`가 실제 서비스로 본다 (P22 FR-2550) */
+const embed = vi.fn(async (_srcs: readonly string[], _me: unknown, _max: number) => new Map<string, string>());
 const collab = { setTitle: vi.fn(), flush: vi.fn() };
 const rows = (action: string) => db.select().from(auditEvents).where(eq(auditEvents.action, action));
 const doc = (text: string) =>
@@ -30,12 +32,13 @@ beforeAll(async () => {
   ({ db } = await openTestDb());
   spacesSvc = new SpacesService(db);
   const pagesSvc = new PagesService(db, spacesSvc, new NotificationsService(db, new InAppChannel()));
-  uc = new PageUseCases(pagesSvc, new AuditService(db), collab as never, { notify } as never, spacesSvc, db);
+  uc = new PageUseCases(pagesSvc, new AuditService(db), collab as never, { notify } as never, spacesSvc, db, { embed } as never);
 });
 afterAll(closeTestDb);
 beforeEach(async () => {
   await resetTables(db);
   notify.mockReset();
+  embed.mockClear();
   collab.setTitle.mockReset();
   collab.flush.mockReset();
 });
@@ -186,5 +189,30 @@ describe('HTML 내보내기', () => {
     expect(out.html).toContain('<');
     expect(out.versionNo).toBe(1);
     expect((await rows('page.export'))[0]).toMatchObject({ actorId: owner.id, targetId: p.id, ip: META.ip, detail: { versionNo: 1 } });
+  });
+});
+
+describe('HTML 내보내기의 그림 (P22 FR-2550)', () => {
+  const A = '/api/attachments/11111111-1111-4111-8111-111111111111';
+  const B = '/api/attachments/22222222-2222-4222-8222-222222222222';
+  const withImages = {
+    type: 'doc',
+    schemaVersion: DOCUMENT_SCHEMA_VERSION,
+    content: [
+      { type: 'image', attrs: { src: A, alt: '구성도' } },
+      { type: 'image', attrs: { src: B, alt: '남의 그림' } },
+    ],
+  } as DocNode;
+
+  it('내보내는 사람의 권한으로 그림을 청하고, 받은 것은 파일 안에·못 받은 것은 글로 남는다', async () => {
+    const { owner, spaceId } = await setup();
+    const p = await uc.create({ spaceId, parentId: null, title: '그림', content: withImages }, owner, META);
+    embed.mockResolvedValueOnce(new Map([[A, 'data:image/png;base64,AAAA']]));
+    const out = await uc.exportHtml(p.id, undefined, owner, META);
+    expect(embed).toHaveBeenCalledWith([A, B], owner, EXPORT_LIMITS.maxImageBytes);
+    expect(out.html).toContain('src="data:image/png;base64,AAAA"');
+    expect(out.html).toContain('[그림을 담지 못했다: 남의 그림]');
+    expect(out.html).not.toContain('/api/attachments/');
+    expect((await rows('page.export'))[0]).toMatchObject({ detail: { versionNo: 1, images: 1 } });
   });
 });

@@ -1,4 +1,4 @@
-import { DOCUMENT_SCHEMA_VERSION, MAX_NAME_IN_REASON, TABLE_LIMITS } from './constants';
+import { CALLOUT_KINDS, DOCUMENT_SCHEMA_VERSION, IMAGE_LIMITS, MAX_NAME_IN_REASON, TABLE_LIMITS, type CalloutKind } from './constants';
 
 /**
  * 페이지 본문(ProseMirror/TipTap JSON) 검증·텍스트 추출 (CLAUDE.md 6절·7절).
@@ -47,7 +47,25 @@ export const ALLOWED_NODES: Record<string, readonly string[]> = {
   // `align`은 편집기가 붙여 넣은 HTML의 정렬에서 만든다 (P9 D.7 — 전에는 정렬된 표를 붙여 넣으면 저장이 멈췄다)
   tableCell: ['colspan', 'rowspan', 'colwidth', 'align'],
   tableHeader: ['colspan', 'rowspan', 'colwidth', 'align'],
+  // 아래 다섯은 Phase 22 (P22_설계서_RichBody D.1)
+  image: ['src', 'alt'],
+  callout: ['kind'],
+  toc: [],
+  taskList: [],
+  taskItem: ['checked'],
 };
+
+/**
+ * **없으면 안 되는 속성** (P22 FR-2502) — 편집기 스키마에서 기본값이 없는 속성과 같다(대조 시험). 받는 편집기는 이것이 없는 요소를 노드로 만들지
+ * 못해 지운다. 관문은 속성을 하나씩 보므로 없는 것을 볼 수 없다 — 정본 검증이 받지 않고, 실시간 상태의 변환이 편집기처럼 떨어뜨린다
+ */
+export const REQUIRED_ATTRS: Record<string, readonly string[]> = { image: ['src'] };
+
+/** 그 노드에 없으면 안 되는데 없는 속성의 이름, 다 있으면 `null` */
+export function missingRequiredAttr(type: string, attrs: Record<string, unknown> | undefined): string | null {
+  const required = Object.hasOwn(REQUIRED_ATTRS, type) ? REQUIRED_ATTRS[type] : [];
+  return required.find((k) => attrs?.[k] === undefined || attrs[k] === null) ?? null;
+}
 
 /** 허용 마크와 속성 키 */
 export const ALLOWED_MARKS: Record<string, readonly string[]> = {
@@ -60,7 +78,7 @@ export const ALLOWED_MARKS: Record<string, readonly string[]> = {
   link: ['href', 'target', 'rel', 'class', 'title'],
 };
 
-const BLOCKS = ['blockquote', 'bulletList', 'codeBlock', 'heading', 'horizontalRule', 'orderedList', 'paragraph', 'table'] as const;
+const BLOCKS = ['blockquote', 'bulletList', 'callout', 'codeBlock', 'heading', 'horizontalRule', 'image', 'orderedList', 'paragraph', 'table', 'taskList', 'toc'] as const;
 
 /**
  * **그 자리에 올 수 있는 자식** — 편집기 스키마의 내용 식에서 나올 수 있는 노드 종류다(P9_설계서_Gate D.2). `text`는 글자.
@@ -84,6 +102,11 @@ export const ALLOWED_CHILDREN: Record<string, readonly string[]> = {
   tableRow: ['tableCell', 'tableHeader'],
   tableCell: BLOCKS,
   tableHeader: BLOCKS,
+  image: [],
+  callout: BLOCKS,
+  toc: [],
+  taskList: ['taskItem'],
+  taskItem: BLOCKS,
 };
 
 /**
@@ -94,8 +117,8 @@ export const ALLOWED_CHILDREN: Record<string, readonly string[]> = {
  * 받는 편집기는 이것을 어긴 요소를 노드로 만들지 못해 **스스로 지우고 이웃은 남긴다**(설계서 C.2 실측) — 관문이 아니라 정본이 지킨다:
  * 정본 검증이 받지 않고, 실시간 상태의 변환(`docFromYDoc`)이 편집기처럼 떨어뜨린다
  */
-export const NON_EMPTY_NODES: readonly string[] = ['doc', 'blockquote', 'bulletList', 'orderedList', 'listItem', 'table', 'tableCell', 'tableHeader'];
-export const FIRST_CHILD: Record<string, readonly string[]> = { listItem: ['paragraph'] };
+export const NON_EMPTY_NODES: readonly string[] = ['doc', 'blockquote', 'bulletList', 'orderedList', 'listItem', 'table', 'tableCell', 'tableHeader', 'callout', 'taskList', 'taskItem'];
+export const FIRST_CHILD: Record<string, readonly string[]> = { listItem: ['paragraph'], taskItem: ['paragraph'] };
 
 /**
  * 자식 종류의 차례가 규칙을 어기는가 — 어기면 그 까닭(정본 검증이 경로를 붙인다), 아니면 `null`. 변환이 같은 판정으로 떨어뜨린다.
@@ -125,6 +148,29 @@ export const MARKS_IN: Record<string, readonly string[]> = {
  * `/\evil.example`·`/<탭>/evil.example`은 `//evil.example`(바깥 주소)로 간다. 위키 안 주소처럼 보이는 바깥 링크를 막는다
  */
 export const ALLOWED_LINK_HREF = /^(https?:\/\/|\/(?![/\\\t\n\r])|#)/i;
+
+/**
+ * **그림의 출처는 내부 첨부 주소뿐이다** (CLAUDE.md 7절, P22 FR-2501). 접두사만 보지 않고 전체를 맞춘다 — 뒤에 무엇이 더 붙으면(질의·다른 경로)
+ * 받지 않는다. 식별자는 소문자만이다(경계에서 소문자로 맞춘 값과 문자열로 견준다)
+ */
+const IMAGE_SRC = /^\/api\/attachments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+
+export function isImageSrc(v: unknown): v is string {
+  // `$`는 끝의 줄바꿈 앞에도 맞는다 — 길이까지 본다
+  return typeof v === 'string' && v.length === ATTACHMENT_PREFIX.length + 36 && IMAGE_SRC.test(v);
+}
+
+const ATTACHMENT_PREFIX = '/api/attachments/';
+/** 첨부 id → 본문의 그림 주소 */
+export const imageSrcOf = (attachmentId: string): string => `${ATTACHMENT_PREFIX}${attachmentId.toLowerCase()}`;
+/** 본문의 그림 주소 → 첨부 id. 그림 주소가 아니면 `null` */
+export const attachmentIdOf = (src: unknown): string | null => (isImageSrc(src) ? src.slice(ATTACHMENT_PREFIX.length) : null);
+
+/** 안내 상자의 종류 — 없거나 모르는 값이면 `info`(편집기의 기본값) */
+export function calloutKindOf(node: DocNode): CalloutKind {
+  return isCalloutKind(node.attrs?.kind) ? node.attrs.kind : 'info';
+}
+export const isCalloutKind = (v: unknown): v is CalloutKind => (CALLOUT_KINDS as readonly unknown[]).includes(v);
 
 export const MAX_DOCUMENT_NODES = 50_000;
 export const MAX_DOCUMENT_DEPTH = 64;
@@ -239,6 +285,14 @@ export function nodeAttrProblems(type: string, attrs: unknown, opts: { partial?:
     const present = level !== undefined && level !== null;
     if ((present || !opts.partial) && (typeof level !== 'number' || level < 1 || level > 6)) out.push('heading.level은 1~6');
   }
+  const has = (key: string): boolean => isRecord(attrs) && attrs[key] !== undefined && attrs[key] !== null;
+  if (type === 'image') {
+    if ((has('src') || !opts.partial) && !isImageSrc(isRecord(attrs) ? attrs.src : undefined)) out.push('image.src는 이 위키의 첨부 주소');
+    const alt = isRecord(attrs) ? attrs.alt : undefined;
+    if (has('alt') && (typeof alt !== 'string' || alt.length > IMAGE_LIMITS.maxAltChars)) out.push(`image.alt는 ${IMAGE_LIMITS.maxAltChars}자까지의 글`);
+  }
+  if (type === 'callout' && has('kind') && !isCalloutKind((attrs as Record<string, unknown>).kind)) out.push(`callout.kind는 ${CALLOUT_KINDS.join('·')}`);
+  if (type === 'taskItem' && has('checked') && typeof (attrs as Record<string, unknown>).checked !== 'boolean') out.push('taskItem.checked는 참·거짓');
   if ((type === 'tableCell' || type === 'tableHeader') && isRecord(attrs)) {
     // **화면이 style에 그대로 넣는 값**이다 — `align`은 `text-align: …`에, `colwidth`는 표 `colgroup`의 `width: …px`에
     // (TipTap 3.31.3). "원시값이면 된다"로는 `left; position:fixed; inset:0`이 지나가 보는 사람 모두의 화면을 덮는다
@@ -361,7 +415,58 @@ export const BLOCK_NODES: ReadonlySet<string> = new Set([
   'blockquote',
   'tableRow',
   'horizontalRule',
+  'callout',
+  'taskItem',
 ]);
+
+function walkNodes(node: DocNode, visit: (n: DocNode) => void): void {
+  visit(node);
+  node.content?.forEach((c) => walkNodes(c, visit));
+}
+
+/**
+ * **빈 문서인가** — 글자도 그림도 없다 (P22 FR-2503). 자동 저장이 "빈 문서로 덮어쓰지 않는다"를 이것으로 판정한다. 글자만 보면 그림만 올린 페이지가
+ * 저장되지 않는다
+ */
+export function isBlankDocument(doc: DocNode): boolean {
+  let blank = true;
+  walkNodes(doc, (n) => {
+    if (n.type === 'image') blank = false;
+  });
+  return blank && extractText(doc) === '';
+}
+
+/** 문서의 그림 주소들 — 처음 나온 차례로, 겹치지 않게. 주소가 어긋난 것은 뺀다 */
+export function imageSources(doc: DocNode): string[] {
+  const out = new Set<string>();
+  walkNodes(doc, (n) => {
+    if (n.type === 'image' && isImageSrc(n.attrs?.src)) out.add(n.attrs.src);
+  });
+  return [...out];
+}
+
+export type DocHeading = { index: number; level: number; text: string };
+
+/** 목차에 실리는 제목인가 — 비어 있지 않은 1~3단계. 단계가 없으면 1단계다(편집기의 기본값) */
+export const inToc = (level: number, text: string): boolean => level >= 1 && level <= 3 && text.trim() !== '';
+
+/**
+ * **목차의 제목들** (P22 FR-2530) — 페이지 보기의 오른쪽 목차, 본문에 넣은 목차, HTML 내보내기가 같은 기준을 쓴다. 안쪽 자리(인용·표 칸·안내 상자)의
+ * 제목도 싣는다
+ */
+export function headingsOf(doc: DocNode): DocHeading[] {
+  const out: DocHeading[] = [];
+  walkNodes(doc, (n) => {
+    if (n.type !== 'heading') return;
+    const level = Number(n.attrs?.level ?? 1);
+    const text = inlineText(n);
+    if (inToc(level, text)) out.push({ index: out.length, level, text: text.trim() });
+  });
+  return out;
+}
+
+/** 노드 안의 글자만 이어 붙인다 */
+const inlineText = (n: DocNode): string => n.text ?? (n.content ?? []).map(inlineText).join('');
 
 /** 빈 문서. 새 페이지의 초기 본문. 스키마 버전을 함께 박는다 (`CLAUDE.md` 6절). */
 /**

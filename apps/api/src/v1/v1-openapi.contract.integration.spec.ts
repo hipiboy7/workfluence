@@ -67,6 +67,7 @@ import { SpacesService } from '../spaces/spaces.service';
 import { SpaceUseCases } from '../spaces/spaces.usecases';
 import { TemplatesService } from '../templates/templates.service';
 import { TemplateUseCases } from '../templates/templates.usecases';
+import { NO_IMAGES } from '../test/images';
 import { closeTestDb, openTestDb, resetTables, type TestDb } from '../test/db';
 import { person } from '../test/people';
 import { TrashService } from '../trash/trash.service';
@@ -217,7 +218,7 @@ beforeAll(async () => {
   const trashSvc = new TrashService(db, spacesSvc);
   const usersSvc = new UsersService(db, new SettingsService(db, loadEnv()), bus);
   c = {
-    pages: new V1PagesController(pagesSvc, new PageUseCases(pagesSvc, audit, {} as never, { notify: vi.fn() } as never, spacesSvc, db), spacesSvc, live, usersSvc),
+    pages: new V1PagesController(pagesSvc, new PageUseCases(pagesSvc, audit, {} as never, { notify: vi.fn() } as never, spacesSvc, db, NO_IMAGES), spacesSvc, live, usersSvc),
     spaces: new V1SpacesController(spacesSvc, new SpaceUseCases(spacesSvc, audit, db), cats, usersSvc),
     categories: new V1CategoriesController(cats),
     comments: new V1CommentsController(commentsSvc, new CommentUseCases(commentsSvc, audit, { notify: vi.fn().mockResolvedValue(undefined) } as never, db), usersSvc),

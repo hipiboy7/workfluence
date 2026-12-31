@@ -1,5 +1,6 @@
-import { DOCUMENT_SCHEMA_VERSION, MARKDOWN_LIMITS } from './constants';
-import { ALLOWED_LINK_HREF, MAX_DOCUMENT_NODES, validateDocument, type DocMark, type DocNode } from './document';
+import { CALLOUT_KINDS, DOCUMENT_SCHEMA_VERSION, IMAGE_LIMITS, MARKDOWN_LIMITS, type CalloutKind } from './constants';
+import { ALLOWED_LINK_HREF, MAX_DOCUMENT_NODES, isImageSrc, validateDocument, type DocMark, type DocNode } from './document';
+import { CALLOUT_MARKERS } from './markdown';
 
 /**
  * 마크다운 → 문서 JSON (A등급, docs/spinoff/public-api 설계서 3.4절 · FR-2215).
@@ -8,15 +9,16 @@ import { ALLOWED_LINK_HREF, MAX_DOCUMENT_NODES, validateDocument, type DocMark, 
  * 들이면 허용 목록 밖의 것(원시 HTML·그림)까지 만들어 내고, 그것을 걸러 내는 코드를 따로 써야 하며 반입 이미지가 커진다(사용자 결정 2026-10-07).
  *
  * 지키는 것:
- * 1. **허용 목록 밖은 만들지 않고 거절한다** — 원시 HTML·그림·`http(s)`·내부 경로·`#`가 아닌 링크 주소. 조용히 고치지 않는다(문서 규칙과 같다).
+ * 1. **허용 목록 밖은 만들지 않고 거절한다** — 원시 HTML·이 위키의 첨부가 아닌 그림·`http(s)`·내부 경로·`#`가 아닌 링크 주소. 조용히 고치지 않는다(문서 규칙과 같다).
  * 2. **까닭은 입력한 글을 되읊지 않는다** — 줄 번호와 규칙만. 오류는 응답·로그·감사로 가고 본문은 거기 남지 않는다(7절).
  * 3. **성공한 결과는 `validateDocument`를 통과한다** — 마지막에 정본 검증을 한 번 더 한다(편집기가 그리는 모양: 목록 항목의 첫 자식은 문단, 비어 있을
  *    수 없는 노드는 빈 문단을 담는다).
  * 4. **오래 걸리지 않는다** — 훑은 글자 수에 예산(`MARKDOWN_LIMITS.maxWork`)이 있고, 짝 없는 서식 표지는 한 번 실패한 자리를 기억한다.
  *
  * 지원: 문단(줄 끝 `\`·빈칸 둘은 줄바꿈), `#` 제목 1~6, 가로줄, 인용, 울타리 코드 블록, 글머리·번호 목록(중첩), GFM 표(정렬), 굵게·기울임·취소선·
- * 코드 조각·링크·`<http(s)://…>`. **지원하지 않음**: 들여 쓴 코드 블록·setext 제목·참조식 링크·본문의 맨 주소 자동 링크(링크로 만들지 않고 글자로
- * 둔다)·밑줄(마크다운에 표기가 없다)·그림·원시 HTML. 반대 방향(`renderDocMarkdown`)이 쓴 것은 다시 읽힌다(왕복 시험).
+ * 코드 조각·링크·`<http(s)://…>`, 그림(`![설명](/api/attachments/…)` — 글 사이에 있으면 제 줄로 나눈다), 할 일(`- [ ]`·`- [x]`), 안내 상자(`> [!NOTE]`),
+ * 목차(`[TOC]`)(P22 FR-2551). **지원하지 않음**: 들여 쓴 코드 블록·setext 제목·참조식 링크·본문의 맨 주소 자동 링크(링크로 만들지 않고 글자로
+ * 둔다)·밑줄(마크다운에 표기가 없다)·원시 HTML. 반대 방향(`renderDocMarkdown`)이 쓴 것은 다시 읽힌다(왕복 시험).
  */
 
 export type MarkdownParseResult = { ok: true; doc: DocNode } | { ok: false; errors: string[] };
@@ -57,7 +59,10 @@ const charge = (ctx: Ctx, n: number): void => {
 
 type Loc = (pos: number) => number;
 
-/** 줄 머리·끝의 빈칸을 정리한 한 덩어리 글을 노드 목록으로. `loc`은 이 글의 위치 → 원문 줄 번호 */
+/**
+ * 줄 머리·끝의 빈칸을 정리한 한 덩어리 글을 노드 목록으로. `loc`은 이 글의 위치 → 원문 줄 번호.
+ * **그림(`image`)이 섞여 나올 수 있다** — 그림은 블록이라 부른 쪽이 나눈다(`splitImages`) 또는 거절한다(제목)
+ */
 function parseInline(src: string, ctx: Ctx, loc: Loc): DocNode[] {
   const out: DocNode[] = [];
 
@@ -248,9 +253,21 @@ function parseInline(src: string, ctx: Ctx, loc: Loc): DocNode[] {
           throw new ParseError(`${loc(off + i)}행: 원시 HTML은 받지 않는다 — 꺾쇠를 글자로 쓰려면 \\<로, 코드로 보이려면 백틱 안에 쓴다`);
         }
       } else if (c === '!' && s[i + 1] === '[') {
-        if (tryLink(s, i + 1)) throw new ParseError(`${loc(off + i)}행: 그림은 문서에 넣을 수 없다 — 글·제목·목록·표·인용·코드·링크만 받는다`);
-        buf += c;
-        i++;
+        const L = tryLink(s, i + 1);
+        if (!L) {
+          buf += c;
+          i++;
+          continue;
+        }
+        const at = loc(off + i);
+        if (inLink) throw new ParseError(`${at}행: 링크 안에는 그림을 넣을 수 없다`);
+        const src = L.dest.trim();
+        if (!isImageSrc(src)) throw new ParseError(`${at}행: 그림 주소는 이 위키의 첨부 주소(/api/attachments/…)만 받는다 — 파일을 첨부로 올리고 응답의 href를 쓴다`);
+        const alt = s.slice(i + 2, L.labelEnd).replace(/\n/g, ' ').replace(/\\([!-/:-@[-`{-~])/g, '$1');
+        if (alt.length > IMAGE_LIMITS.maxAltChars) throw new ParseError(`${at}행: 그림 설명은 ${IMAGE_LIMITS.maxAltChars}자까지다`);
+        flush();
+        out.push({ type: 'image', attrs: { src, ...(alt ? { alt } : {}) } });
+        i = L.end;
       } else if (c === '[' && !inLink) {
         const L = tryLink(s, i);
         if (!L) {
@@ -352,6 +369,51 @@ function startsBlock(t: string, nested = false): boolean {
 
 const paragraphNode = (content: DocNode[]): DocNode => (content.length ? { type: 'paragraph', content } : { type: 'paragraph' });
 
+/**
+ * 글과 그림이 섞인 줄을 블록으로 — 그림은 제 줄을 차지한다 (P22 A.1-1). 나뉜 글의 끝에 남는 빈칸·줄바꿈은 뜻이 없어 뗀다. 그림이 없으면 문단 하나다
+ */
+function splitImages(inline: DocNode[]): DocNode[] {
+  if (!inline.some((n) => n.type === 'image')) return inline.length ? [paragraphNode(inline)] : [];
+  const out: DocNode[] = [];
+  let run: DocNode[] = [];
+  const flush = (): void => {
+    const content = trimInline(run);
+    if (content.length) out.push(paragraphNode(content));
+    run = [];
+  };
+  for (const n of inline) {
+    if (n.type !== 'image') run.push(n);
+    else {
+      flush();
+      out.push(n);
+    }
+  }
+  flush();
+  return out;
+}
+
+/** 앞뒤의 줄바꿈과 빈칸을 뗀다 — 빈칸뿐인 글자 조각은 버린다(글자 노드는 비어 있을 수 없다) */
+function trimInline(nodes: readonly DocNode[]): DocNode[] {
+  let from = 0;
+  let to = nodes.length;
+  const blank = (n: DocNode): boolean => n.type === 'hardBreak' || (n.text ?? '').trim() === '';
+  while (from < to && blank(nodes[from])) from++;
+  while (to > from && blank(nodes[to - 1])) to--;
+  return nodes.slice(from, to).map((n, i, all) => {
+    if (n.type !== 'text') return n;
+    let text = n.text ?? '';
+    if (i === 0) text = text.trimStart();
+    if (i === all.length - 1) text = text.trimEnd();
+    return text === n.text ? n : { ...n, text };
+  });
+}
+
+/** 안내 상자의 표지 → 종류. `IMPORTANT`는 우리에게 없는 종류라 정보로 읽는다 (P22 FR-2551) */
+const CALLOUT_OF: ReadonlyMap<string, CalloutKind> = new Map([...CALLOUT_KINDS.map((k) => [CALLOUT_MARKERS[k], k] as const), ['IMPORTANT', 'info'] as const]);
+const RE_CALLOUT = /^ {0,3}\[!([A-Za-z]{1,20})\][ \t]*$/;
+const RE_TOC = /^ {0,3}\[TOC\][ \t]*$/i;
+const RE_TASK = /^\[([ xX])\](?:[ \t]+|$)/;
+
 /** 표 한 줄을 칸으로 — 바깥 `|`는 떼고, `\|`는 글자 `|`다 (`\\`는 짝으로 건너뛴다) */
 function splitRow(raw: string): string[] {
   const s = raw.trim();
@@ -439,6 +501,7 @@ function parseBlocks(lines: Line[], depth: number, ctx: Ctx): DocNode[] {
     if (h) {
       const raw = stripClosingHashes(t.slice(h[0].length)).trim();
       const content = inlineOf(raw, L.no);
+      if (content.some((n) => n.type === 'image')) throw new ParseError(`${L.no}행: 제목 안에는 그림을 넣을 수 없다 — 다음 줄에 둔다`);
       blocks.push({ type: 'heading', attrs: { level: h[1].length }, ...(content.length ? { content } : {}) });
       i++;
       continue;
@@ -464,7 +527,14 @@ function parseBlocks(lines: Line[], depth: number, ctx: Ctx): DocNode[] {
         }
         i++;
       }
-      blocks.push({ type: 'blockquote', content: inner(sub) });
+      const kind = CALLOUT_OF.get(RE_CALLOUT.exec(sub[0].t)?.[1].toUpperCase() ?? '');
+      blocks.push(kind ? { type: 'callout', attrs: { kind }, content: inner(sub.slice(1)) } : { type: 'blockquote', content: inner(sub) });
+      continue;
+    }
+
+    if (RE_TOC.test(t)) {
+      blocks.push({ type: 'toc' });
+      i++;
       continue;
     }
 
@@ -511,9 +581,11 @@ function parseBlocks(lines: Line[], depth: number, ctx: Ctx): DocNode[] {
           }
           break;
         }
+        const task = isOrdered ? null : RE_TASK.exec(sub[0].t);
+        if (task) sub[0] = { t: sub[0].t.slice(task[0].length), no: sub[0].no };
         const body = inner(sub);
         if (body[0].type !== 'paragraph') body.unshift(paragraphNode([])); // 목록 항목의 첫 자식은 문단이다 (FIRST_CHILD)
-        items.push({ type: 'listItem', content: body });
+        items.push(task ? { type: 'taskItem', attrs: { checked: task[1] !== ' ' }, content: body } : { type: 'listItem', content: body });
         i = j;
         // 항목 사이의 빈 줄은 같은 목록이다 — 다음 표지가 같은 종류인지 본다
         let k = i;
@@ -523,7 +595,17 @@ function parseBlocks(lines: Line[], depth: number, ctx: Ctx): DocNode[] {
           if (nm && !RE_HR.test(lines[k].t) && (isOrdered ? nm[3] : nm[2]) === kind) i = k;
         }
       }
-      blocks.push(isOrdered ? { type: 'orderedList', attrs: { start }, content: items } : { type: 'bulletList', content: items });
+      if (isOrdered) {
+        blocks.push({ type: 'orderedList', attrs: { start }, content: items });
+        continue;
+      }
+      // 할 일과 보통 항목은 한 목록에 섞이지 않는다 — 이어진 것끼리 나눈다 (P22 FR-2551)
+      for (const item of items) {
+        const type = item.type === 'taskItem' ? 'taskList' : 'bulletList';
+        const last = blocks[blocks.length - 1];
+        if (item !== items[0] && last.type === type) last.content!.push(item);
+        else blocks.push({ type, content: [item] });
+      }
       continue;
     }
 
@@ -538,10 +620,14 @@ function parseBlocks(lines: Line[], depth: number, ctx: Ctx): DocNode[] {
         }
       };
       addTableRow(L.no);
+      const cellBlocks = (text: string, no: number): DocNode[] => {
+        const out = splitImages(inlineOf(text, no));
+        return out.length ? out : [paragraphNode([])];
+      };
       const cell = (kind: 'tableHeader' | 'tableCell', text: string, col: number, no: number): DocNode => ({
         type: kind,
         ...(table.aligns[col] ? { attrs: { align: table.aligns[col] } } : {}),
-        content: [paragraphNode(inlineOf(text, no))],
+        content: cellBlocks(text, no),
       });
       const rows: DocNode[] = [{ type: 'tableRow', content: table.head.map((c, col) => cell('tableHeader', c, col, L.no)) }];
       i += 2;
@@ -579,7 +665,7 @@ function parseBlocks(lines: Line[], depth: number, ctx: Ctx): DocNode[] {
       return para[idx].no;
     };
     const content = parseInline(text, ctx, loc);
-    if (content.length) blocks.push({ type: 'paragraph', content });
+    blocks.push(...splitImages(content));
   }
   return blocks;
 }

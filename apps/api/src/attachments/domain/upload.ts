@@ -25,6 +25,10 @@ const ALLOWED: Record<string, readonly string[]> = {
   hwp: ['application/x-hwp', 'application/haansofthwp', 'application/octet-stream'],
 };
 
+/** 화면에 그림으로 보일 수 있는 형식 — 위의 표가 받는 그림 전부다. svg는 없다(활성 형식) (P22 FR-2510) */
+const IMAGE_MIMES: ReadonlySet<string> = new Set(['png', 'jpg', 'gif', 'webp'].flatMap((ext) => ALLOWED[ext]));
+export const isImageMime = (mime: string): boolean => IMAGE_MIMES.has(mime);
+
 /** MB로 적은 설정값을 바이트로. **두 곳에서 각각 곱하지 않는다** (P3 자체 점검 #20) */
 export const mbToBytes = (mb: number): number => mb * 1024 * 1024;
 

@@ -33,8 +33,21 @@ export const ASSIGNABLE_MEMBER_ROLES = ['editor', 'viewer'] as const;
  * - 1: Phase 2~8.
  * - 2: Phase 9 (P9_설계서_Gate D.7) — 링크 `title`·표 칸 `align`을 더하고, 편집기가 만들 수 없던 `textAlign`을 뺐다.
  *   자식 규칙·노드별 마크 규칙이 생겼다. 1로 찍힌 문서는 그 규칙 이전에 저장된 것이다.
+ * - 3: Phase 22 (P22_설계서_RichBody D.1) — 그림·안내 상자·목차·할 일 목록을 더했다. 더하기만 해서 1·2의 문서는 그대로 유효하다.
  */
-export const DOCUMENT_SCHEMA_VERSION = 2;
+export const DOCUMENT_SCHEMA_VERSION = 3;
+
+/** 안내 상자의 종류 (P22 D.1) — 정보·도움말·주의·경고. 문서의 `callout.kind`가 갖는 값이다 */
+export const CALLOUT_KINDS = ['info', 'tip', 'warning', 'danger'] as const;
+export type CalloutKind = (typeof CALLOUT_KINDS)[number];
+/** 종류의 이름 — 화면·내보내기·버전 비교가 같은 글을 보인다. 색만으로 뜻을 전하지 않는다 */
+export const CALLOUT_LABELS: Readonly<Record<CalloutKind, string>> = { info: '정보', tip: '도움말', warning: '주의', danger: '경고' };
+
+/** 본문 그림의 한계 (P22 FR-2501) — 설명은 보조기기가 한 번에 읽는 글이라 길 까닭이 없다 */
+export const IMAGE_LIMITS = { maxAltChars: 300 } as const;
+
+/** HTML 내보내기의 한계 (P22 FR-2550) — 그림을 파일 안에 담으므로 한 번에 서버 메모리에 드는 양의 상한이다. 넘은 그림은 글로 말한다 */
+export const EXPORT_LIMITS = { maxImageBytes: 50 * 1024 * 1024 } as const;
 
 /** 감사 이벤트 종류 (CLAUDE.md 6절 감사로그 대상) */
 export const AUDIT_ACTIONS = [

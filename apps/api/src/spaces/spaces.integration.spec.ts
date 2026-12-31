@@ -1,3 +1,4 @@
+import { NO_IMAGES } from '../test/images';
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { inspect } from 'node:util';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -573,7 +574,7 @@ describe('페이지 트리 (FR-326~330)', () => {
     const { owner, mk } = await setup();
     const a = await mk('A', null);
     const b = await mk('B', null);
-    const ctrl = new PagesController(pagesSvc, new PageUseCases(pagesSvc, new AuditService(db), {} as never, {} as never, spacesSvc, db));
+    const ctrl = new PagesController(pagesSvc, new PageUseCases(pagesSvc, new AuditService(db), {} as never, {} as never, spacesSvc, db, NO_IMAGES));
     await ctrl.move(b.id, { parentId: a.id, position: 99 }, owner as never, { ip: '127.0.0.1' } as never);
     const rows = await db.execute<{ detail: unknown }>(sql`SELECT detail FROM audit_events WHERE action = 'page.move' AND target_id = ${b.id}`);
     expect(rows.rows[0].detail).toEqual({ from: { parentId: null, position: PAGE_POSITION_GAP }, to: { parentId: a.id, position: 0, index: 0 } });

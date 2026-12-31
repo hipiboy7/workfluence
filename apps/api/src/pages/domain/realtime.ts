@@ -1,4 +1,4 @@
-import { extractText, validateDocument, type DocNode } from '@workfluence/shared';
+import { extractText, isBlankDocument, validateDocument, type DocNode } from '@workfluence/shared';
 
 /**
  * 실시간 편집이 **버전을 만들지 말지** 판정한다 (A등급, P6_설계서_Collab C.2절 ⑤,
@@ -145,10 +145,11 @@ export function shouldSaveVersion(input: SaveInput): SaveDecision {
 
   const text = extractText(input.next).trim();
 
-  if (!text) {
+  // **그림만 있는 문서는 빈 문서가 아니다** (P22 FR-2503) — 글자만 보면 그림만 올린 페이지가 저장되지 않는다
+  if (isBlankDocument(input.next)) {
     // 내용이 아예 없던 페이지를 비운 채로 남길 이유는 없다
     if (!input.previous) return { save: false, reason: '빈 문서', errors: [] };
-    const hadContent = extractText(input.previous).trim().length > 0;
+    const hadContent = !isBlankDocument(input.previous);
     // **빈 문서로 덮어쓰는 것은 사람이 저장을 눌렀을 때뿐이다.** 연결이 끊기며 빈 상태가
     // 올라오는 경우가 실제로 있고, 마지막 퇴장·프로세스 종료가 그 경로다
     if (hadContent && trigger !== 'manual') return { save: false, reason: '빈 문서로 덮어쓰지 않는다', errors: [] };

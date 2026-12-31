@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, PayloadTooLargeException } from '@nestjs/common';
-import { type AttachmentView, type Principal } from '@workfluence/shared';
+import { attachmentIdOf, type AttachmentView, type Principal } from '@workfluence/shared';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import { APP_ENV, type AppEnvToken } from '../config/config.module';
@@ -8,7 +8,7 @@ import { attachments, pages, users, type AttachmentRow, type PageRow } from '../
 import { SettingsService } from '../settings/settings.service';
 import { SpacesService } from '../spaces/spaces.service';
 import { checkSignature } from './domain/signature';
-import { canonicalMime, checkUpload, extensionOf, mbToBytes } from './domain/upload';
+import { canonicalMime, checkUpload, extensionOf, isImageMime, mbToBytes } from './domain/upload';
 import { SCANNER, STORAGE, type AttachmentScanner, type StorageProvider } from './storage/storage.provider';
 
 /** multer가 넘기는 것 중 우리가 쓰는 것만. `@types/multer`를 의존성으로 들이지 않으려고 여기서 좁게 적는다 */
@@ -106,13 +106,53 @@ export class AttachmentsService {
     return this.view(row, tx);
   }
 
-  /** 다운로드. 권한은 그 페이지의 스페이스 판정을 따른다 (FR-416) */
-  async download(id: string, principal: Principal, tx: Db = this.db): Promise<{ row: AttachmentRow; data: Buffer }> {
+  /** 읽을 수 있는 첨부. 권한은 그 첨부가 달린 페이지의 스페이스 판정을 따른다 (FR-416) — 못 읽으면 404 */
+  private async readable(id: string, principal: Principal, tx: Db): Promise<AttachmentRow> {
     const row = await tx.query.attachments.findFirst({ where: and(eq(attachments.id, id), isNull(attachments.deletedAt)) });
     if (!row) throw new NotFoundException('첨부를 찾을 수 없다');
     const page = await this.page(row.pageId, tx);
     await this.spaces.context(page.spaceId, principal, tx);
+    return row;
+  }
+
+  /** 다운로드 */
+  async download(id: string, principal: Principal, tx: Db = this.db): Promise<{ row: AttachmentRow; data: Buffer }> {
+    const row = await this.readable(id, principal, tx);
     return { row, data: await this.storage.get(row.sha256) };
+  }
+
+  /**
+   * 본문의 그림 (P22_설계서_RichBody D.2, FR-2510). 판정은 다운로드와 **같다** — 그림이 다른 페이지에 복사되어 있어도 보는 것은 첨부가 달린 페이지의
+   * 권한이다(쟁점 1). 그림이 아닌 첨부는 없는 것과 같다 — 이 길은 감사하지 않으므로 다른 파일을 받는 길이 되면 안 된다
+   */
+  async image(id: string, principal: Principal, tx: Db = this.db): Promise<{ row: AttachmentRow; data: Buffer }> {
+    const row = await this.readable(id, principal, tx);
+    if (!isImageMime(row.mime)) throw new NotFoundException('그림을 찾을 수 없다');
+    return { row, data: await this.storage.get(row.sha256) };
+  }
+
+  /**
+   * HTML 내보내기에 담을 그림들 (P22 FR-2550) — 주소 → data URI. **내보내는 사람이 볼 수 있는 것만** 담는다. 볼 수 없거나 지워졌거나 파일이 없거나
+   * 합계가 `maxBytes`를 넘는 것은 빠지고, 그 자리는 내보내기가 글로 말한다. 하나씩 읽는다 — 한꺼번에 읽으면 상한이 뜻을 잃는다
+   */
+  async embed(srcs: readonly string[], principal: Principal, maxBytes: number): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    let left = maxBytes;
+    for (const src of srcs) {
+      const id = attachmentIdOf(src);
+      if (!id) continue;
+      let row: AttachmentRow;
+      try {
+        row = await this.readable(id, principal, this.db);
+      } catch (e) {
+        if (e instanceof NotFoundException) continue;
+        throw e;
+      }
+      if (!isImageMime(row.mime) || row.size > left || !(await this.storage.has(row.sha256))) continue;
+      out.set(src, `data:${row.mime};base64,${(await this.storage.get(row.sha256)).toString('base64')}`);
+      left -= row.size;
+    }
+    return out;
   }
 
   /**

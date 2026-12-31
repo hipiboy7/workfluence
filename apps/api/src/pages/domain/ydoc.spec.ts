@@ -44,6 +44,23 @@ describe('왕복 — 넣은 것이 그대로 나온다', () => {
     expect(roundTrip(d)).toEqual(d);
   });
 
+  it('그림·안내 상자·목차·할 일 (P22 FR-2500)', () => {
+    const d = doc(
+      { type: 'image', attrs: { src: '/api/attachments/11111111-1111-4111-8111-111111111111', alt: '구성도' } },
+      { type: 'callout', attrs: { kind: 'warning' }, content: [p(t('조심'))] },
+      { type: 'toc' },
+      {
+        type: 'taskList',
+        content: [
+          { type: 'taskItem', attrs: { checked: true }, content: [p(t('끝낸 일'))] },
+          { type: 'taskItem', attrs: { checked: false }, content: [p(t('남은 일'))] },
+        ],
+      },
+    );
+    expect(roundTrip(d)).toEqual(d);
+    expect(validateDocument(roundTrip(d))).toEqual({ ok: true });
+  });
+
   it('빈 문단', () => {
     expect(roundTrip(doc(p()))).toEqual(doc(p()));
   });
@@ -121,6 +138,12 @@ describe('편집기처럼 읽는다 — 순서·개수를 어긴 요소 (P12 FR-
     expect(roundTrip(doc(quote(p(t('남의 인용')), quote())))).toEqual(doc(quote(p(t('남의 인용')))));
     expect(roundTrip(doc(table(cell(p(t('남의 칸'))), cell()), p(t('끝'))))).toEqual(doc(table(cell(p(t('남의 칸')))), p(t('끝'))));
     expect(roundTrip(doc(table(cell()), p(t('끝'))))).toEqual(doc({ type: 'table', content: [{ type: 'tableRow' }] }, p(t('끝'))));
+  });
+
+  it('**주소 없는 그림은 떨어뜨린다** — 편집기가 노드로 만들지 못한다. 그림뿐이던 상자도 함께 (P22 FR-2502)', () => {
+    const bare: DocNode = { type: 'image', attrs: { alt: '주소가 없다' } };
+    expect(roundTrip(doc(bare, p(t('끝'))))).toEqual(doc(p(t('끝'))));
+    expect(roundTrip(doc({ type: 'callout', attrs: { kind: 'info' }, content: [bare] }, p(t('끝'))))).toEqual(doc(p(t('끝'))));
   });
 
   it('**모두 떨어뜨려 비면 빈 문단 하나** — 읽은 문서는 늘 정본 검증을 지난다', () => {

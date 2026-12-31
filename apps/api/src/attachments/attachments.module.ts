@@ -50,6 +50,21 @@ export class AttachmentsController {
     res.end(data);
   }
 
+  /**
+   * 본문의 그림을 화면에 보인다 (P22 FR-2510). **다운로드로 감사하지 않는다** — 페이지를 읽을 때마다 그림 수만큼 쌓여 진짜 다운로드가 묻힌다. 그래서 그림
+   * 형식만 준다
+   */
+  @Get('attachments/:id/image')
+  async image(@Param('id', UuidPipe) id: string, @CurrentUser() me: SessionUser, @Res() res: Response): Promise<void> {
+    const { row, data } = await this.svc.image(id, me);
+    res.setHeader('Content-Type', row.mime);
+    res.setHeader('Content-Length', String(data.length));
+    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    res.end(data);
+  }
+
   @Delete('attachments/:id')
   async remove(@Param('id', UuidPipe) id: string, @CurrentUser() me: SessionUser, @Req() req: Request): Promise<{ ok: true }> {
     await this.uc.remove(id, me, metaOf(req));
