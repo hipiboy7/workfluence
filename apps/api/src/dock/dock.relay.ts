@@ -30,6 +30,8 @@ export class DockRelayConfig {
   constructor(
     readonly timeoutMs: number,
     readonly recheckMs: number = DOCK.recheckMs,
+    /** 답을 먼저 마친 요청의 남은 본문을 읽어 버리는 시간. 넘으면 연결을 닫는다 — 끝없는 본문에 매이지 않게 */
+    readonly drainMs: number = 10_000,
   ) {}
 }
 
@@ -45,9 +47,6 @@ type Slot = {
 };
 
 const READS = new Set(['GET', 'HEAD']);
-
-/** 답을 먼저 마친 요청의 남은 본문을 읽어 버리는 시간. 넘으면 연결을 닫는다 — 끝없는 본문에 매이지 않게 */
-const DRAIN_MS = 10_000;
 
 /**
  * 도킹의 중계 (P25_설계서_Dock C절, 규격 5절). `/dock/…`를 받아 세션을 보고 머리말을 새로 만들어 모듈에 흘려보내고, 답을 오는 대로 돌려준다.
@@ -122,6 +121,9 @@ export class DockRelay implements OnModuleInit, OnModuleDestroy {
 
   /** 규격 5.1의 차례대로 — 사용자 → 메서드 → CSRF → 주소 → 크기. 다 맞으면 넘긴다 */
   private async enter(req: Request, res: Response): Promise<void> {
+    // **세션을 읽는 사이 끊겼으면 `close`는 이미 지나갔다** — 지금 자리를 잡으면 아무도 비우지 않아, 여덟 번이면 그 사람이 재기동까지 429다.
+    // 여기부터 `close`를 거는 데까지 기다림(await)이 없어야 한다
+    if (res.destroyed || res.closed || req.socket.destroyed) return;
     if (!req.session?.userId) return this.refuse(req, res, 'AUTH');
     const slot: Slot = { userId: req.session.userId, sid: req.sessionID, checkedAt: Date.now(), revoked: false, cut: null };
     const mine = [...this.slots].filter((s) => s.userId === slot.userId).length;
@@ -142,7 +144,10 @@ export class DockRelay implements OnModuleInit, OnModuleDestroy {
     if (mine >= DOCK.maxPerUser) return this.refuse(req, res, 'TOO_MANY');
     // 판이 다른 모듈은 쓰지 않는다 (규격 6절). 닿지 않는 것은 그대로 보내 본다 — 막 살아났을 수 있다
     if ((await this.health.check()).reason === 'contract') return this.refuse(req, res, 'BAD_UPSTREAM');
-    if (slot.revoked) return this.refuse(req, res, 'AUTH');
+    // **넘기기 직전에 세션 행을 다시 읽는다** — 행을 읽은 뒤 자리를 잡기 전에 온 파기는 버스가 놓친다(닫을 자리가 아직 없다). 이 조회 뒤의 파기는
+    // `revoked`가 잡는다: 여기부터 넘기는 데까지 기다림이 없다
+    const live = await liveSession(this.db, this.settings, slot.sid);
+    if (!live || slot.revoked) return this.refuse(req, res, 'AUTH');
     if (res.destroyed) return;
     this.forward(req, res, slot, checked.user, target);
   }
@@ -156,10 +161,14 @@ export class DockRelay implements OnModuleInit, OnModuleDestroy {
 
     const askId = askSessionId(req.method, target.rest);
     let asked = askId === null;
+    // 모듈의 답 상태. 본문이 아직 오는 중이면 **기억만 하고** 적지 않는다 — 그때의 바이트 수는 보낸 것보다 적다
+    let answered: number | null = null;
+    let bodyEnded = !hasBody;
+    /** 한 번만 적는다 — 본문이 끝났거나 중계가 끝날 때 */
     const recordAsk = (status: number | null) => {
       if (asked) return;
       asked = true;
-      this.recordAsk(user.id, askId as string, bytes, status, req.ip ?? null);
+      this.recordAsk(user.id, askId as string, bytes, answered ?? status, req.ip ?? null);
     };
 
     let up: ClientRequest;
@@ -231,7 +240,8 @@ export class DockRelay implements OnModuleInit, OnModuleDestroy {
       const status = r.statusCode ?? 0;
       // 넘겨주기는 따르지도 돌려주지도 않는다 (H-09)
       if (status < 200 || (status >= 300 && status < 400)) return fail('BAD_UPSTREAM');
-      recordAsk(status);
+      answered = status;
+      if (bodyEnded) recordAsk(status);
       this.respond(res, r, status);
       r.on('error', (e) => fail('UPSTREAM_DOWN', e));
       r.on('close', () => {
@@ -240,8 +250,9 @@ export class DockRelay implements OnModuleInit, OnModuleDestroy {
       // 모듈이 본문을 다 받지 않고 답을 마쳤을 수 있다 — 남은 본문은 더 넘기지 않는다
       r.on('end', () => {
         if (done) return;
+        recordAsk(status);
         finish();
-        endAfterBody(req, res);
+        endAfterBody(req, res, this.config.drainMs);
       });
       r.pipe(res, { end: false });
     });
@@ -261,7 +272,10 @@ export class DockRelay implements OnModuleInit, OnModuleDestroy {
     });
     up.on('drain', () => req.resume());
     req.on('end', () => {
-      if (!done) up.end();
+      bodyEnded = true;
+      if (done) return;
+      if (answered !== null) recordAsk(answered);
+      up.end();
     });
   }
 
@@ -309,7 +323,7 @@ export class DockRelay implements OnModuleInit, OnModuleDestroy {
     res.setHeader('Content-Length', Buffer.byteLength(body));
     res.write(body);
     req.resume();
-    endAfterBody(req, res);
+    endAfterBody(req, res, this.config.drainMs);
   }
 
   /** 질문 한 건 (FR-2808) — 누가·어느 대화·바이트 수·결과 상태. 내용은 우리도 보지 않았다. 실패해도 질문은 갔다(A.1-4) */
@@ -327,6 +341,7 @@ export class DockRelay implements OnModuleInit, OnModuleDestroy {
       if (!pred(s) || s.revoked) continue;
       s.revoked = true;
       s.cut?.();
+      this.slots.delete(s);
       n += 1;
     }
     if (n) this.log.log(logLine('dock.revoked', '세션이 끝나 열려 있던 도킹 중계를 닫았다', { targetUserId, count: n, reason: why }));
@@ -361,11 +376,15 @@ export class DockRelay implements OnModuleInit, OnModuleDestroy {
 
 /**
  * 답을 다 썼다 — **받는 본문이 남았으면 마저 읽은 뒤에 끝낸다.** 앞의 nginx는 `Connection: close`로 부르고 본문을 모으지 않는다: 본문이 오는 중에 끝내면 Node가
- * 연결을 닫고 커널이 RST를 보내, nginx는 이미 받은 413을 버리고 502를 낸다(컨테이너 확인에서 25 MiB로 찾았다). 답은 이미 나갔으므로 부르는 쪽은 기다리지 않는다
+ * 연결을 닫고 커널이 RST를 보내, nginx는 이미 받은 413을 버리고 502를 낸다(컨테이너 확인에서 25 MiB로 찾았다). 답은 이미 나갔으므로 부르는 쪽은 기다리지 않는다.
+ * 시간이 넘으면 연결째 닫는다 — 끝내기만 하면 오지 않을 본문을 기다리는 연결이 남는다
  */
-function endAfterBody(req: Request, res: Response): void {
+function endAfterBody(req: Request, res: Response, drainMs: number): void {
   if (req.complete || req.destroyed) return void res.end();
-  const timer = setTimeout(end, DRAIN_MS);
+  const timer = setTimeout(() => {
+    end();
+    req.destroy();
+  }, drainMs);
   function end(): void {
     clearTimeout(timer);
     if (!res.writableEnded) res.end();

@@ -30,6 +30,8 @@ export type DockModuleOptions = {
   healthy?: boolean;
   slowMs?: number;
   sseIntervalMs?: number;
+  /** 질문의 답 머리말을 **본문을 다 받기 전에** 보낸다 */
+  earlyAnswer?: boolean;
 };
 
 export type DockModuleRequest = {
@@ -124,6 +126,7 @@ export async function startDockModule(opts: DockModuleOptions): Promise<DockModu
     healthy: opts.healthy ?? true,
     slowMs: opts.slowMs ?? 60_000,
     sseIntervalMs: opts.sseIntervalMs ?? 1_000,
+    earlyAnswer: opts.earlyAnswer ?? false,
   };
   const requests: DockModuleRequest[] = [];
   const relayed = () => requests.filter((r) => r.url !== '/_dock/health');
@@ -158,7 +161,7 @@ export async function startDockModule(opts: DockModuleOptions): Promise<DockModu
       res.on('close', () => clearInterval(timer));
       return;
     }
-    if (seen.method === 'POST' && /^\/api\/sessions\/[^/]+\/prompt$/.test(path)) return json(res, 202, { ok: true });
+    if (seen.method === 'POST' && /^\/api\/sessions\/[^/]+\/prompt$/.test(path)) return res.headersSent ? void res.end('{"ok":true}') : json(res, 202, { ok: true });
     if (path === '/redirect') {
       res.writeHead(302, { location: 'https://evil.example.internal/' });
       res.end();
@@ -194,6 +197,7 @@ export async function startDockModule(opts: DockModuleOptions): Promise<DockModu
     const chunks: Buffer[] = [];
     const handle = seen.url.startsWith('/__test/');
     if (!handle) requests.push(seen);
+    if (options.earlyAnswer && seen.url.endsWith('/prompt')) res.writeHead(202, { 'content-type': 'application/json; charset=utf-8' }).flushHeaders();
     res.on('error', () => undefined);
     res.on('close', () => {
       if (!res.writableFinished) seen.closedEarly = true;

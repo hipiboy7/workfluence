@@ -6,7 +6,7 @@ import { sign } from 'cookie-signature';
 import { eq } from 'drizzle-orm';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { request, type ClientRequest, type IncomingHttpHeaders, type IncomingMessage } from 'node:http';
-import { connect, type AddressInfo } from 'node:net';
+import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import type { Pool } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RevocationBus } from '../common/revocation.bus';
@@ -108,6 +108,26 @@ const until = (fn: () => unknown) => vi.waitFor(async () => { if (!(await fn()))
 const asks = () => db.select().from(auditEvents).where(eq(auditEvents.action, 'dock.ask'));
 const err = (r: Res) => [r.status, r.json().dockError, r.headers['x-dock-from']];
 
+/** 세션 행을 **읽은 뒤** 돌려주지 않고 붙잡는다 — 그 사이에 끊김·파기가 오는 때를 만든다. `reached`는 붙잡힌 수, `release`가 놓는다 */
+async function holdSessionReads(): Promise<{ reached: () => number; release: () => void }> {
+  const { PG_POOL } = await import('../db/db.module');
+  const appPool = on.app.get<Pool>(PG_POOL);
+  const query = appPool.query.bind(appPool) as (...a: unknown[]) => Promise<unknown>;
+  let n = 0;
+  let release = (): void => undefined;
+  const gate = new Promise<void>((ok) => (release = ok));
+  vi.spyOn(appPool, 'query').mockImplementation((async (...a: unknown[]) => {
+    const r = await query(...a);
+    // 세션 저장소는 글자로 부른다. drizzle(재판정)은 객체로 부른다 — 그것은 붙잡지 않는다
+    if (typeof a[0] === 'string' && /^SELECT sess /i.test(a[0])) {
+      n += 1;
+      await gate;
+    }
+    return r;
+  }) as never);
+  return { reached: () => n, release };
+}
+
 let alice: { sid: string; cookie: string };
 
 beforeAll(async () => {
@@ -130,7 +150,7 @@ beforeEach(async () => {
     { id: BOB, username: 'bob', displayName: 'Bob', email: 'b@example.internal', role: 'member', status: 'active', passwordHash: 'x' },
   ]);
   mod.requests.length = 0;
-  Object.assign(mod.options, { contract: 1, name: '시험 도우미', healthy: true, slowMs: 60_000 });
+  Object.assign(mod.options, { contract: 1, name: '시험 도우미', healthy: true, slowMs: 60_000, earlyAnswer: false });
   on.health.forget();
   logs.length = 0;
   alice = await login(ALICE);
@@ -389,6 +409,45 @@ describe('흐름', () => {
     expect(logs.join('')).toContain('"event":"dock.proxy_failed"');
   });
 
+  it('**세션을 읽는 사이 끊긴 요청은 연결 자리를 차지하지 않는다** — 남으면 여덟 번 만에 그 사람이 재기동까지 429다', async () => {
+    const hold = await holdSessionReads();
+    const cut = Array.from({ length: DOCK.maxPerUser + 2 }, () => open('/dock/', { headers: { cookie: alice.cookie } }));
+    for (const c of cut) c.res.catch(() => undefined);
+    // 깨진 본문도 같은 자리에서 연결이 닫힌다
+    const broken = connect(on.port, '127.0.0.1', () => broken.write(`POST /dock/x HTTP/1.1\r\nHost: 127.0.0.1:${on.port}\r\nCookie: ${alice.cookie}\r\nX-Dock-Csrf: 1\r\nTransfer-Encoding: chunked\r\n\r\n`));
+    broken.on('error', () => undefined).resume();
+    await until(() => hold.reached() === cut.length + 1);
+    broken.write('zz\r\n');
+    for (const c of cut) c.req.destroy();
+    await new Promise((ok) => setTimeout(ok, 200));
+    hold.release();
+    await new Promise((ok) => setTimeout(ok, 200));
+    expect(on.relay.openCount).toBe(0);
+    expect((await call('/dock/', { headers: { cookie: alice.cookie } })).status).toBe(200);
+    expect(mod.relayed()).toHaveLength(1);
+  });
+
+  it('거절한 뒤 본문을 끝내지 않는 연결은 닫는다', async () => {
+    const { DockRelayConfig } = await import('./dock.relay');
+    const config = on.app.get<{ drainMs: number }>(DockRelayConfig);
+    const was = config.drainMs;
+    config.drainMs = 200;
+    try {
+      const got = await new Promise<string>((ok) => {
+        let text = '';
+        const s = connect(on.port, '127.0.0.1', () => s.write(`POST /dock/x HTTP/1.1\r\nHost: 127.0.0.1:${on.port}\r\nContent-Length: 1000\r\n\r\nhalf`));
+        s.on('data', (d) => (text += d.toString()));
+        s.on('error', () => undefined);
+        s.on('close', () => ok(text));
+        setTimeout(() => (ok(`${text} 열려 있다`), s.destroy()), 3000).unref();
+      });
+      expect(got).toMatch(/^HTTP\/1\.1 401 /);
+      expect(got).not.toContain('열려 있다');
+    } finally {
+      config.drainMs = was;
+    }
+  });
+
   it('**느린 업로드는 모듈이 늦은 것이 아니다** — 본문이 흐르는 동안은 기다림을 다시 센다', async () => {
     const req = request({ host: '127.0.0.1', port: on.port, path: '/dock/api/files', method: 'POST', agent: false, headers: { ...csrf, cookie: alice.cookie, 'content-length': '5' } });
     const res = new Promise<IncomingMessage>((ok) => req.on('response', ok));
@@ -479,6 +538,18 @@ describe('세션 (FR-2805)', () => {
     other.req.destroy();
   });
 
+  it('H-13 **세션을 읽은 뒤 자리를 잡기 전에 끊긴 세션도 모듈에 가지 않는다** — 버스는 아직 없는 자리를 닫지 못한다', async () => {
+    const hold = await holdSessionReads();
+    const asking = call('/dock/api/sessions/t1/prompt', { method: 'POST', body: '{}', headers: { ...csrf, cookie: alice.cookie } });
+    await until(() => hold.reached() === 1);
+    await pool.query('DELETE FROM sessions WHERE sid = $1', [alice.sid]);
+    on.bus.revoke(ALICE.toLowerCase());
+    hold.release();
+    expect(err(await asking)).toEqual([401, 'AUTH', 'host']);
+    expect(mod.relayed().filter((r) => !r.url.endsWith('/stop'))).toEqual([]);
+    await until(() => mod.requests.some((r) => r.url.endsWith('/stop')));
+  });
+
   it('H-13 한 기기의 로그아웃은 그 세션의 중계만 닫고 `stop`을 보내지 않는다', async () => {
     const phone = await login(ALICE);
     const a = open('/dock/api/events', { headers: { cookie: alice.cookie } });
@@ -552,6 +623,34 @@ describe('살핌 (FR-2806)', () => {
   });
 });
 
+describe('관리 주소를 부르는 쪽 (`DOCK_UPSTREAM`)', () => {
+  it('**모듈이 101로 답하거나 끝내지 않아도 매달리지 않는다** — 살핌은 하나를 나눠 기다려서, 매달리면 도킹 전체가 멈춘다', async () => {
+    const { HttpDockUpstream } = await import('./dock.upstream');
+    const sockets = new Set<Socket>();
+    let reply = '';
+    const s = createServer((c) => {
+      sockets.add(c);
+      c.on('error', () => undefined);
+      c.once('data', () => c.write(reply));
+    });
+    await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok));
+    try {
+      const up = new HttpDockUpstream({ WF_DOCK_URL: `http://127.0.0.1:${(s.address() as AddressInfo).port}`, WF_DOCK_SECRET: SECRET });
+      up.adminTimeoutMs = 300;
+      const ended = (r: string) => {
+        reply = r;
+        return Promise.race([up.admin('GET', '/health').then(() => '답', () => '던짐'), new Promise((ok) => setTimeout(() => ok('매달림'), 2000))]);
+      };
+      expect(await ended('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\n')).toBe('던짐');
+      expect(await ended('HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{')).toBe('던짐');
+      expect(await ended('HTTP/1.1 100 Continue\r\n\r\n')).toBe('던짐');
+    } finally {
+      for (const c of sockets) c.destroy();
+      s.close();
+    }
+  });
+});
+
 describe('기록 (FR-2808)', () => {
   it('H-16 질문을 넘기면 감사 한 줄 — 누가·언제·바이트 수. 본문·질의·비밀 글이 감사에도 로그에도 없다', async () => {
     const body = JSON.stringify({ text: '비밀스러운질문내용' });
@@ -577,6 +676,21 @@ describe('기록 (FR-2808)', () => {
     await call('/dock/api/sessions/t1/pr%6fmpt/', { method: 'POST', body: 'x', headers: { ...csrf, cookie: alice.cookie } });
     await until(async () => (await asks()).length === 1);
     expect((await asks())[0]).toMatchObject({ targetId: 't1', detail: { bytes: 1, status: 200 } });
+  });
+
+  it('H-16 **모듈이 본문을 다 받기 전에 답해도 보낸 바이트 수를 다 적는다**, 인코딩한 빗금이 든 대화 번호도 남는다', async () => {
+    mod.options.earlyAnswer = true;
+    const req = request({ host: '127.0.0.1', port: on.port, path: '/dock/api/sessions/a%2Fb/prompt', method: 'POST', agent: false, headers: { ...csrf, cookie: alice.cookie, 'content-length': '10' } });
+    const res = new Promise<IncomingMessage>((ok) => req.on('response', ok));
+    req.write('hello');
+    const r = await res;
+    expect(r.statusCode).toBe(202);
+    req.end('world');
+    for await (const _ of r);
+    await until(async () => (await asks()).length > 0);
+    const rows = await asks();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ targetId: 'a%2Fb', detail: { bytes: 10, status: 202 } });
   });
 
   it('감사 기록이 실패해도 질문은 가고 `dock.audit_failed`가 남는다', async () => {

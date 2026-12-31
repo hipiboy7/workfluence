@@ -59,7 +59,7 @@ describe('dockTarget — 주소 넘김 (FR-2801, 규격 4절)', () => {
     expect(dockTarget('/dock/')).toEqual({ ok: true, url: '/', rest: '/' });
     expect(dockTarget('/dock/?theme=dark')).toEqual({ ok: true, url: '/?theme=dark', rest: '/' });
     // 인코딩·질의의 점과 역슬래시·가운데의 빈 조각은 바꾸지 않는다
-    for (const rest of ['/api/files/%ED%95%9C%EA%B8%80%20%EB%AC%B8%EC%84%9C.txt', '/a%2Fb', '/x?p=../..\\y%5c', '/a//b', '/100%25', '/a..b/.c/d..', '/x_dock/y', '/a/_dock']) {
+    for (const rest of ['/api/files/%ED%95%9C%EA%B8%80%20%EB%AC%B8%EC%84%9C.txt', '/a%2Fb', '/x?p=../..\\y%5c', '/a//b', '/100%25', '/a..b/.c/d..', '/x_dock/y', '/a/_dock', '/100%25zz', '/50%25%20off', '/a;v=1/b..;c', '/%25ED']) {
       const r = dockTarget(`/dock${rest}`);
       expect(r.ok && r.url, rest).toBe(rest);
     }
@@ -69,6 +69,8 @@ describe('dockTarget — 주소 넘김 (FR-2801, 규격 4절)', () => {
     for (const u of [
       '/dock/_dock/health', '/dock/_dock', '/dock/_dock/users/x/stop', '/dock/%5fdock/health', '/dock/%5Fdock/health', '/dock/_%64ock/health', '/dock/%255fdock/health',
       '/dock/_DOCK/health', '/dock/_Dock', '/dock//_dock/health', '/dock///_dock', '/dock/%2f_dock/health', '/dock/%2F%5fdock', '/dock/_dock;x/health', '/dock/_dock%2fhealth', '/dock/_dock?x=1', '/dock/_dockx',
+      // 모듈이 `;` 뒤를 떼거나, 깨진 `%`를 두고 나머지만 푸는 때
+      '/dock/%255fdock/%25zz', '/dock/;x/_dock/health', '/dock/%255fdock/%25ff',
     ]) expect(bad(u), u).toBe('NOT_FOUND');
   });
 
@@ -76,6 +78,7 @@ describe('dockTarget — 주소 넘김 (FR-2801, 규격 4절)', () => {
     for (const u of [
       '/dock/a/../b', '/dock/..', '/dock/.', '/dock/./_dock/health', '/dock/a/..', '/dock/a/%2e%2e/b', '/dock/a/%2E%2e/b', '/dock/a/.%2e/b', '/dock/a/%2e/b', '/dock/a/%252e%252e/b', '/dock/a%2f..%2fb',
       '/dock/a\\b', '/dock/a%5cb', '/dock/a%5Cb', '/dock/a%255cb', '/dock/..%5c_dock', '/dock/_dock/../x', '/dock/x/../_dock/health',
+      '/dock/a/..;/b', '/dock/a/..;x=1/b', '/dock/.;/_dock/health', '/dock/a/%2e%2e%3b/b', '/dock/a/%252e%252e/%25zz', '/dock/a%255cb/%25zz', '/dock/a%255c%25ffb',
     ]) expect(bad(u), u).toBe('BAD_PATH');
   });
 
@@ -102,7 +105,11 @@ describe('isAskPath — 질문 주소 (FR-2808, 규격 4절 6)', () => {
   });
 
   it('**기록 없이 묻는 길이 없다** — 인코딩·겹친 빗금·끝의 빗금·대소문자가 달라도 질문이다', () => {
-    for (const p of ['/api/sessions/t1/pr%6fmpt', '/api//sessions/t1/prompt', '/api/sessions/t1/prompt/', '/API/Sessions/t1/Prompt', '/api%2fsessions%2ft1%2fprompt']) expect(isAskPath('POST', p), p).toBe(true);
+    for (const p of ['/api/sessions/t1/pr%6fmpt', '/api//sessions/t1/prompt', '/api/sessions/t1/prompt/', '/API/Sessions/t1/Prompt', '/api%2fsessions%2ft1%2fprompt', '/api/sessions/a%2Fb/prompt', '/api/sessions/%2F/prompt', '/api/sessions/t%252Fx/prompt', '/api/sessions/t1/prompt;x=1']) expect(isAskPath('POST', p), p).toBe(true);
+    // 적는 번호는 가장 많이 푼 것 — 한 줄의 보이는 ASCII로
+    expect(askSessionId('POST', '/api/sessions/t%2531/prompt')).toBe('t1');
+    expect(askSessionId('POST', '/api/sessions/a%2Fb/prompt')).toBe('a%2Fb');
+    expect(askSessionId('POST', '/api/sessions/%EA%B0%80%E2%80%AE/prompt')).toBe('%EA%B0%80%E2%80%AE');
     // 깨진 인코딩은 중계가 이미 거절한다 — 여기서는 던지지만 않는다
     expect(isAskPath('POST', '/api/%zz')).toBe(false);
   });

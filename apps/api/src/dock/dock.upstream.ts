@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { DOCK } from '@workfluence/shared';
-import { request as httpRequest, type ClientRequest } from 'node:http';
+import { request as httpRequest, type ClientRequest, type IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { APP_ENV, type AppEnvToken } from '../config/config.module';
 
@@ -21,6 +21,9 @@ const ADMIN_BODY_MAX = 64 * 1024;
 
 @Injectable()
 export class HttpDockUpstream implements DockUpstream {
+  /** 시험이 짧게 준다 */
+  adminTimeoutMs: number = DOCK.adminTimeoutMs;
+
   constructor(@Inject(APP_ENV) private readonly env: Pick<AppEnvToken, 'WF_DOCK_URL' | 'WF_DOCK_SECRET'>) {}
 
   /**
@@ -41,6 +44,7 @@ export class HttpDockUpstream implements DockUpstream {
     });
   }
 
+  /** **반드시 끝난다** — 살핌은 하나를 모두가 나눠 기다리므로(`DockHealth`) 매달리면 도킹 전체가 멈춘다. 그래서 시간이 넘으면 소켓의 일을 기다리지 않고 바로 던진다 */
   admin(method: 'GET' | 'POST', path: string): Promise<{ status: number; body: unknown }> {
     return new Promise((resolve, reject) => {
       const body = method === 'POST' ? '{}' : null;
@@ -48,18 +52,30 @@ export class HttpDockUpstream implements DockUpstream {
         accept: 'application/json',
         ...(body ? { 'content-type': 'application/json', 'content-length': String(body.length) } : {}),
       });
-      const timer = setTimeout(() => req.destroy(new Error(`${DOCK.adminTimeoutMs}ms 안에 답하지 않았다`)), DOCK.adminTimeoutMs);
       const fail = (e: Error) => {
         clearTimeout(timer);
         reject(e);
+        req.destroy();
       };
+      const timer = setTimeout(() => fail(new Error(`${this.adminTimeoutMs}ms 안에 답하지 않았다`)), this.adminTimeoutMs);
       req.on('error', fail);
+      // 101이면 `response`가 오지 않는다 — 규격은 WebSocket을 쓰지 않는다
+      req.on('upgrade', (_r, socket) => {
+        socket.destroy();
+        fail(new Error('모듈이 연결을 바꾸려 했다 (101)'));
+      });
+      // 답을 다 받고 닫힌 것이면 `end`가 끝낸다 — `close`가 먼저 올 수 있다
+      let got: IncomingMessage | null = null;
+      req.on('close', () => {
+        if (!got?.complete) fail(new Error('답하지 않고 끊었다'));
+      });
       req.on('response', (res) => {
+        got = res;
         const chunks: Buffer[] = [];
         let size = 0;
         res.on('data', (c: Buffer) => {
           size += c.length;
-          if (size > ADMIN_BODY_MAX) req.destroy(new Error('답이 너무 길다'));
+          if (size > ADMIN_BODY_MAX) fail(new Error('답이 너무 길다'));
           else chunks.push(c);
         });
         res.on('error', fail);

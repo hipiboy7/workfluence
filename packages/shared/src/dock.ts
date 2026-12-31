@@ -85,9 +85,20 @@ export type DockTarget = { ok: true; /** 모듈에 보낼 주소(질의까지) *
 /** 되풀이해 푸는 횟수의 상한 — 정상 주소는 한 번이면 끝난다 */
 const MAX_DECODES = 5;
 
+/** 깨진 `%`는 글자로 두고 나머지만 푼다 — 너그러운 해석기가 읽을 모양이다 */
+function decodeLoosely(form: string): string {
+  return form.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run.replace(/%[0-7][0-9a-f]/gi, (c) => String.fromCharCode(parseInt(c.slice(1), 16)));
+    }
+  });
+}
+
 /**
  * 주소를 푼 모양 전부 — 모듈(이나 그 앞의 무엇)이 몇 번을 풀든 판정이 같게. 처음부터 깨졌거나 끝없이 풀리면 `null`이다.
- * 둘째부터 깨진 것은 거기서 멈춘다 — `100%25`는 글자 `100%`다
+ * 둘째부터 깨진 것은 거절하지 않는다 — `100%25`는 글자 `100%`다. **거기서 멈추지도 않는다**: 깨진 조각 하나를 섞어 `%255fdock`을 숨길 수 있다
  */
 function decodedForms(rest: string): string[] | null {
   const forms = [rest];
@@ -97,12 +108,18 @@ function decodedForms(rest: string): string[] | null {
     try {
       next = decodeURIComponent(last);
     } catch {
-      return i === 0 ? null : forms;
+      if (i === 0) return null;
+      next = decodeLoosely(last);
     }
     if (next === last) return forms;
     forms.push(next);
   }
   return null;
+}
+
+/** 조각마다 `;` 뒤를 뗀 모양을 더한다 — `..;x`를 `..`로 읽는 서버가 있다(경로 매개변수) */
+function withoutParams(forms: readonly string[]): string[] {
+  return forms.flatMap((f) => (f.includes(';') ? [f, f.replace(/;[^/]*/g, '')] : [f]));
 }
 
 /** 이 모양이 모듈의 다른 자리로 새는가 — 역슬래시·제어 글자·`.`/`..` 조각, 그리고 `//호스트/…`(주소 해석이 첫 조각을 호스트로 읽어 뒤의 `/_dock`이 드러난다) */
@@ -125,8 +142,9 @@ export function dockTarget(url: string): DockTarget {
   const rest = path.slice(DOCK.prefix.length);
   // 빈칸·제어 글자·조각(#)은 주소에 올 수 없다 — Node의 요청이 던지거나 모듈이 거기서 주소를 자른다
   if (!/^[\u0021-\u00FF]*$/.test(url) || path.includes('#') || query.includes('#')) return { ok: false, error: 'BAD_PATH' };
-  const forms = decodedForms(rest);
-  if (!forms) return { ok: false, error: 'BAD_PATH' };
+  const decoded = decodedForms(rest);
+  if (!decoded) return { ok: false, error: 'BAD_PATH' };
+  const forms = withoutParams(decoded);
   // **관리 주소는 대소문자·인코딩·앞의 빈 조각을 가리지 않고 막는다** — 넘기지 않는 것이 규칙이라 넓게 잡는다
   const admin = forms.some((f) => /^\/+_dock/i.test(f));
   if (forms.some((f) => escapes(admin ? f.replace(/^\/+/, '/') : f))) return { ok: false, error: 'BAD_PATH' };
@@ -136,13 +154,16 @@ export function dockTarget(url: string): DockTarget {
 
 /**
  * 질문을 보내는 주소인가 — `POST api/sessions/{번호}/prompt` (규격 4절 6, 감사용). 맞으면 그 대화의 번호, 아니면 `null`.
- * **넓게 본다**: 인코딩·겹친 빗금·끝의 빗금·대소문자가 달라도 질문으로 친다 — 모듈이 같은 주소로 읽으면 기록 없이 묻는 길이 된다
+ * **넓게 본다**: 인코딩·겹친 빗금·끝의 빗금·대소문자가 달라도 질문으로 친다 — 모듈이 같은 주소로 읽으면 기록 없이 묻는 길이 된다. 모듈이 몇 번 풀지 모르므로
+ * **어느 모양 하나라도** 맞으면 질문이다(다 푼 모양만 보면 번호에 든 `%2F`가 조각을 갈라 놓친다). 적는 번호는 가장 많이 푼 것이고 보이는 ASCII로만 적는다
  */
 export function askSessionId(method: string, rest: string): string | null {
   if (method !== 'POST') return null;
-  const forms = decodedForms(rest);
-  const last = (forms?.[forms.length - 1] ?? rest).replace(/\/{2,}/g, '/');
-  return /^\/api\/sessions\/([^/]+)\/prompt\/?$/i.exec(last)?.[1] ?? null;
+  for (const form of withoutParams(decodedForms(rest) ?? [rest]).reverse()) {
+    const id = /^\/api\/sessions\/([^/]+)\/prompt\/?$/i.exec(form.replace(/\/{2,}/g, '/'))?.[1];
+    if (id) return id.replace(/[^\u0021-\u007E]+/g, (c) => encodeURIComponent(c));
+  }
+  return null;
 }
 
 export function isAskPath(method: string, rest: string): boolean {
