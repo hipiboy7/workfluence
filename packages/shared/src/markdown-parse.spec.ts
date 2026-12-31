@@ -564,6 +564,31 @@ describe('성능 — 끝없이 오래 걸리는 입력이 없다', () => {
     });
   });
 
+  it.each([
+    ['꺾쇠 주소', '[a](<'],
+    ['괄호 제목', '[a](/b ('],
+    ['따옴표 제목', '[a](/b "x'],
+  ])('닫지 않은 링크 수십만 개 — %s, 1초 안에 끝난다', (_name, unit) => {
+    within(1000, () => {
+      // 한글이 섞이면 글자 찾기가 느려진다 — 그쪽으로 잰다
+      const r = parseMarkdown(`가${unit.repeat(Math.floor(DOS_SPACES / unit.length))}`);
+      expect(r.ok).toBe(true);
+    });
+  });
+
+  it('의미 고정 — 꺾쇠 주소는 8,000자, 제목은 2,000자 안에서 닫혀야 링크다', () => {
+    const isLink = (md: string) => {
+      const r = parseMarkdown(md);
+      return r.ok && JSON.stringify(r.doc).includes('"type":"link"');
+    };
+    // 닫는 글자의 자리가 여는 글자에서 정확히 상한만큼 떨어진 것까지 받는다
+    const angle = (n: number) => `[a](</${'q'.repeat(n - 2)}>)`;
+    const title = (n: number) => `[a](/b "${'q'.repeat(n - 1)}")`;
+    expect([isLink(title(2000)), isLink(title(2001))]).toEqual([true, false]);
+    expect([isLink(angle(8000)), isLink(angle(8001))]).toEqual([true, false]);
+    expect(isLink('[a](</b\n>)')).toBe(false);
+  });
+
   it('노드 상한을 넘는 큰 표 — 본문·머리 줄 모두 칸을 만들기 전에 1초 안에 거절하고 입력을 되읊지 않는다', () => {
     const secret = '비밀머리칸999';
     const head = `|${secret}${'|a'.repeat(799)}|`;
