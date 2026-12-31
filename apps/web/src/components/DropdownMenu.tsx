@@ -65,7 +65,8 @@ export function DropdownMenu({
     };
   }, [open]);
 
-  const items = () => [...(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+  // 고르기 항목(`menuitemradio` — 계정 메뉴의 화면)도 화살표로 지난다
+  const items = () => [...(menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
 
   const focusItem = (idx: number) => {
     setTimeout(() => {

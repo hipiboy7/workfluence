@@ -1,38 +1,43 @@
 /*
- * workfluence 시안 B — 다시 짜기 (Editorial Workspace)
- * 구조 재설계: 2단 로그인 · 카드형 스페이스 홈 · 탭형 스페이스(문서/설정) · 계정 메뉴 ·
- * 단일 축 문서 보기 + 자동 목차(TOC) · 종이 한 장 편집기(안쪽 상자 제거).
- * 따뜻한 종이 톤(#F6F5F1 / #EFEDE7) + 깊은 남색(#1B4B9B). 외부 자원 없음, WCAG 2.2 AA 충족.
+ * workfluence 시안 K — 색 · 글 · 모양 (P24_설계서_Theme). 짜임은 시안 B 그대로다(F-030).
+ * 따뜻한 종이색 바탕에 흰 면을 얹고 강조는 파랑 하나만 쓴다. 그림자는 떠 있는 것에만 쓴다. 외부 자원 없음, WCAG 2.2 AA.
+ * 색은 1절에만 적는다 — 아래에서는 토큰이나 그것을 섞은 것(color-mix)만 쓴다. `styles.spec.ts`가 지킨다.
  */
 
 /* ---------- 1. 토큰 ---------- */
 :root {
-  --surface: #ffffff;
-  --sunken: #f6f5f1;
-  --canvas: #efede7;
-  --text: #171a21;
-  --text-subtle: #434954;
-  --muted: #5b616e;
-  --line: #e4e1d9;
-  --border-strong: #737985;
-  --accent: #1b4b9b;
-  --accent-strong: #153d80;
-  --accent-press: #102f63;
-  --accent-soft: #e8f0fc;
-  --brand-navy: #142748;
-  --ok-fg: #146334;
-  --ok-bg: #ebf9f0;
-  --fail-fg: #b3261e;
-  --fail-bg: #fdf0ef;
-  --warn-fg: #854d0e;
-  --warn-bg: #fef7e0;
-  --info-fg: #1b4b9b;
-  --info-bg: #eef4fd;
-  --disabled-fg: #7e8490;
-  --shadow-card: 0 1px 2px rgba(23, 26, 33, 0.04), 0 2px 6px rgba(23, 26, 33, 0.03);
-  --shadow-sheet: 0 2px 8px rgba(23, 26, 33, 0.05), 0 12px 32px rgba(23, 26, 33, 0.05);
-  --shadow-float: 0 12px 32px rgba(20, 39, 72, 0.14), 0 2px 6px rgba(20, 39, 72, 0.06);
+  /* ── 디자인 토큰 판 1 — 값의 출처는 도킹 문서. 첫 묶음은 바꾸지 않는다 ── */
+  --bg: #faf9f6; --side: #f2f0eb; --surface: #ffffff; --raised: #f6f4f0; --border: #e3dfd6; --border-strong: #cfcabf;
+  --text: #1f1d1a; --muted: #6f6b63; --faint: #9a958b;
+  --accent: #2458d3; --accent-weak: #e7eefc; --accent-text: #ffffff;
+  --ok: #1a7f4b; --warn: #a15c00; --bad: #c0392b; --warn-bg: #fff4dc; --bad-bg: #fdecea; --ok-bg: #e7f5ec;
+  --add-bg: #e3f4e8; --add-mark: #1a7f4b; --del-bg: #fde8e6; --del-mark: #c0392b;
+  --code-bg: #f4f2ed; --user-bg: #ece9e2;
+  --tk-com: #8a8478; --tk-str: #0b7a52; --tk-num: #a8480b; --tk-kw: #6f3fc4;
+  --shadow: 0 1px 2px rgba(30, 25, 15, .06), 0 8px 24px rgba(30, 25, 15, .08);
+  --sans: "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", "Noto Sans CJK KR", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "D2Coding", "Cascadia Mono", Consolas, "SF Mono", Menlo, "Noto Sans Mono CJK KR", monospace;
+  color-scheme: light;
 
+  /* ── 이 제품만의 보정 · 도움 토큰 — 첫 묶음의 옅은 글·선·"됨" 글이 WCAG AA에 모자란 자리를 메운다 ── */
+  --faint-text: #716d66;      /* 읽어야 하는 옅은 글 — 4.5:1 */
+  --control-border: #8e8a82;  /* 입력칸 · 체크 상자의 테두리 — 3:1 */
+  --ok-on-bg: #1a7e4b;        /* --ok-bg 위의 글 — 4.5:1 */
+  --hover: color-mix(in srgb, var(--text) 6%, transparent);
+  --press: color-mix(in srgb, var(--text) 10%, transparent);
+  --focus-ring: color-mix(in srgb, var(--accent) 24%, transparent);
+  --overlay: rgba(20, 16, 10, .38);
+  --on-fixed: #ffffff;        /* 두 테마에서 색이 같은 면(커서 이름표 · 로그인 왼쪽 면 · 스위치 손잡이) 위의 글 */
+  --tone-mix: 10%;            /* 채팅 말풍선의 사람별 색을 면에 섞는 양 */
+
+  /* 사람별 색 — 채팅 말풍선은 면에 섞고(FR-2708) 편집 커서는 그대로 쓴다. 커서는 색을 값으로 보내므로 `tones.ts`에 같은 열 개가 있다 */
+  --tone-0: #2458d3; --tone-1: #c0392b; --tone-2: #1a7f4b; --tone-3: #a15c00; --tone-4: #6f3fc4;
+  --tone-5: #c2317f; --tone-6: #0b7a8a; --tone-7: #b8500b; --tone-8: #6f6b63; --tone-9: #4f7a10;
+
+  /* 상표 면의 그러데이션 — 두 테마에서 같다. 표지(`icons.tsx`의 `BRAND_COLORS`)와 같은 값 */
+  --brand-from: #2458d3; --brand-to: #14327d;
+
+  /* 치수 — 테마와 상관없다 */
   --topbar-h: 54px;
   --side-w: 256px;
   --pad-x: 32px;
@@ -40,16 +45,55 @@
   --w-read-wide: 1200px;
   --w-form: 820px;
   --w-wide: 1440px;
+  --w-talk: 860px;
+  --w-compose: 804px;
+}
+/* 어둡게는 **화면에서만** — 인쇄는 늘 밝게다(FR-2707). 두 묶음은 같은 값이다: 아래 것은 테마를 붙이기 전(첫 그림)에만 쓰인다 */
+@media screen {
+  :root[data-theme="dark"] {
+    --bg: #1b1a18; --side: #151413; --surface: #242321; --raised: #2b2a27; --border: #37352f; --border-strong: #4a4740;
+    --text: #ecebe6; --muted: #a8a49b; --faint: #7d796f;
+    --accent: #7fb0ff; --accent-weak: #22304a; --accent-text: #0e1626;
+    --ok: #5fd28f; --warn: #f0b34a; --bad: #ff8577; --warn-bg: #3a2e14; --bad-bg: #40211d; --ok-bg: #173323;
+    --add-bg: #17351f; --add-mark: #5fd28f; --del-bg: #45201c; --del-mark: #ff8577;
+    --code-bg: #1f1e1c; --user-bg: #32302c;
+    --tk-com: #8a857a; --tk-str: #7fd6a8; --tk-num: #f0a868; --tk-kw: #c4a2ff;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 30px rgba(0, 0, 0, .45);
+    color-scheme: dark;
 
-  --font: "Malgun Gothic", "맑은 고딕", "Apple SD Gothic Neo", "Noto Sans CJK KR", "Noto Sans KR", system-ui, sans-serif;
-  --mono: Consolas, "Courier New", monospace;
+    --faint-text: #949188;
+    --control-border: #6f6d66;
+    --ok-on-bg: #5fd28f;
+    --tone-mix: 22%;
+  }
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --bg: #1b1a18; --side: #151413; --surface: #242321; --raised: #2b2a27; --border: #37352f; --border-strong: #4a4740;
+    --text: #ecebe6; --muted: #a8a49b; --faint: #7d796f;
+    --accent: #7fb0ff; --accent-weak: #22304a; --accent-text: #0e1626;
+    --ok: #5fd28f; --warn: #f0b34a; --bad: #ff8577; --warn-bg: #3a2e14; --bad-bg: #40211d; --ok-bg: #173323;
+    --add-bg: #17351f; --add-mark: #5fd28f; --del-bg: #45201c; --del-mark: #ff8577;
+    --code-bg: #1f1e1c; --user-bg: #32302c;
+    --tk-com: #8a857a; --tk-str: #7fd6a8; --tk-num: #f0a868; --tk-kw: #c4a2ff;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 30px rgba(0, 0, 0, .45);
+    color-scheme: dark;
 
-  font-family: var(--font);
-  font-size: 14px;
-  line-height: 21px;
-  color: var(--text);
-  background: var(--surface);
-  -webkit-font-smoothing: antialiased;
+    --faint-text: #949188;
+    --control-border: #6f6d66;
+    --ok-on-bg: #5fd28f;
+    --tone-mix: 22%;
+  }
+}
+/* 토큰 구획 끝 */
+
+/* 옛 이름 — 구획을 새 이름으로 옮기는 동안만 둔다 */
+:root {
+  --sunken: var(--raised); --canvas: var(--press); --text-subtle: var(--muted); --line: var(--border);
+  --accent-strong: var(--accent); --accent-press: var(--accent); --accent-soft: var(--accent-weak); --brand-navy: var(--text);
+  --ok-fg: var(--ok-on-bg); --fail-fg: var(--bad); --fail-bg: var(--bad-bg); --warn-fg: var(--warn); --info-fg: var(--accent); --info-bg: var(--accent-weak);
+  --disabled-fg: var(--faint); --shadow-card: none; --shadow-sheet: var(--shadow); --shadow-float: var(--shadow); --font: var(--sans);
+  font-family: var(--sans); font-size: 14px; line-height: 21px; color: var(--text); background: var(--bg); -webkit-font-smoothing: antialiased;
 }
 
 /* ---------- 2. 요소 기본값 ---------- */

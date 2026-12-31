@@ -8,6 +8,7 @@ import { DropdownMenu } from '../components/DropdownMenu';
 import { BrandMark, ChevronIcon, MenuIcon } from '../components/icons';
 import { ROLE_NAMES } from '../components/displayNames';
 import { NotificationBell } from '../components/NotificationBell';
+import { ThemeButton, ThemeMenuRow } from '../components/ThemeControls';
 
 /**
  * 한 틀 (P17 설계서 J.3, FR-1850) — 로그인한 모든 화면이 위 막대 + 왼쪽 칸 + 본문이다. 화면은 틀을 스스로 그리지 않는다(중첩 경로가 씌운다).
@@ -180,6 +181,7 @@ export function AppLayout({ children }: { children?: ReactNode }) {
         </nav>
         <div className="topbar-right">
           <NotificationBell />
+          <ThemeButton />
           <AccountMenu me={me} onLogout={() => void logout().then(() => nav('/login'))} />
         </div>
       </header>
@@ -196,7 +198,7 @@ export function AppLayout({ children }: { children?: ReactNode }) {
   );
 }
 
-/** B안 큰 문제 2: API 토큰·비밀번호 변경·로그아웃을 공용 드롭다운 메뉴(`DropdownMenu`)로 묶는다 */
+/** B안 큰 문제 2: API 토큰·비밀번호 변경·화면(밝게·어둡게, P24)·로그아웃을 공용 드롭다운 메뉴(`DropdownMenu`)로 묶는다 */
 function AccountMenu({ me, onLogout }: { me: MeView; onLogout: () => void }) {
   const { pathname } = useLocation();
   const initial = (me.displayName || me.username).slice(0, 1);
@@ -233,6 +235,8 @@ function AccountMenu({ me, onLogout }: { me: MeView; onLogout: () => void }) {
               비밀번호 변경
             </Link>
           )}
+          <div className="menu-divider" role="separator" />
+          <ThemeMenuRow />
           <div className="menu-divider" role="separator" />
           <button
             role="menuitem"
