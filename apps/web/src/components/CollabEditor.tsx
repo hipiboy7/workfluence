@@ -8,6 +8,7 @@ import { CollabLink, colorFor, type CollabState } from './collabLink';
 import type { ScrollMargin } from './Editor';
 import { editorExtensions } from './extensions';
 import { FormatToolbar } from './FormatToolbar';
+import type { UploadImage } from './imageUpload';
 
 export type { CollabState } from './collabLink';
 
@@ -27,6 +28,8 @@ type Props = {
   scrollMargin?: ScrollMargin;
   /** 서식 단추 줄 (P19 FR-2020·2025) — 되돌리기·다시는 Yjs의 것이다(내 편집만) */
   toolbar?: 'full' | 'compact';
+  /** 그림 파일을 올리는 함수 — `Editor`의 것과 같다 (P22 FR-2511) */
+  uploadImage?: UploadImage;
 };
 
 /**
@@ -64,11 +67,13 @@ export function CollabEditor(props: Props) {
   return <LiveEditor key={live.ydoc.guid} {...props} ydoc={live.ydoc} awareness={live.awareness} />;
 }
 
-function LiveEditor({ pageId, me, editable = true, onPeers, onState, onSaveBlocked, labelledBy, scrollMargin, toolbar, ydoc, awareness }: Props & { ydoc: Y.Doc; awareness: Awareness }) {
+function LiveEditor({ pageId, me, editable = true, onPeers, onState, onSaveBlocked, labelledBy, scrollMargin, toolbar, uploadImage, ydoc, awareness }: Props & { ydoc: Y.Doc; awareness: Awareness }) {
   const [state, setState] = useState<CollabState>('connecting');
   // 알림 받는 함수가 바뀌어도 다시 붙지 않게 참조로 둔다 — 연결 효과의 의존에 넣으면 부모가 다시 그릴 때마다 끊고 붙는다
   const onSaveBlockedRef = useRef(onSaveBlocked);
   onSaveBlockedRef.current = onSaveBlocked;
+  const upload = useRef(uploadImage);
+  upload.current = uploadImage;
 
   useEffect(() => {
     onState?.(state);
@@ -116,7 +121,7 @@ function LiveEditor({ pageId, me, editable = true, onPeers, onState, onSaveBlock
       },
       extensions: [
         // 보기·편집용과 **같은 목록**에 실행 취소만 끈다 — Yjs가 자기 실행 취소를 들고 있다 (P9 D.7)
-        ...editorExtensions({ collab: true }),
+        ...editorExtensions({ collab: true, ...(uploadImage ? { upload: (f: File) => upload.current!(f) } : {}) }),
         Collaboration.configure({ document: ydoc }),
         // **내 이름·색을 캐럿 설정에도 준다** (P9 세 번째 자체 점검 6). 주지 않으면 뷰를 만들 때 `{name:null,color:null}`을 알리고,
         // 연결(`collabLink`)이 그 뒤에 덮는 순서에 기댄다

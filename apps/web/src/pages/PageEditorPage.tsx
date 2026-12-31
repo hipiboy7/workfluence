@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import * as Y from 'yjs';
-import { COLLAB_LIMITS, type DocNode, type PageView, type SpaceView } from '@workfluence/shared';
+import { COLLAB_LIMITS, imageSrcOf, type AttachmentView, type DocNode, type PageView, type SpaceView } from '@workfluence/shared';
 import { ApiError, api } from '../api';
 import { useAuth } from '../auth';
 import { CollabEditor, type CollabState } from '../components/CollabEditor';
@@ -80,6 +80,8 @@ function PageEditorScreen() {
   const [busy, setBusy] = useState(false);
   // 실시간 편집을 끈 화면에서 사람이 본문을 고쳤는가 — 떠나기 전에 묻는다(아래)
   const [bodyEdited, setBodyEdited] = useState(false);
+  // 올리는 중인 그림 수 — 다 올라가 본문에 들어가기 전에 저장하면 그 그림이 빠진 채 저장된다 (P22 FR-2511)
+  const [uploading, setUploading] = useState(0);
   // 빵부스러기의 스페이스 이름 — 읽지 못해도 편집은 된다(빵부스러기만 빠진다)
   const [space, setSpace] = useState<SpaceView | null>(null);
   const [wide, toggleWide] = useReadWide();
@@ -164,6 +166,21 @@ function PageEditorScreen() {
       flushPending();
     };
   }, [sendTitle]);
+  // 본문의 그림 — 이 페이지의 첨부로 올리고 본문에는 그 주소만 담는다 (P22_설계서_RichBody D.2)
+  const uploadImage = useCallback(
+    async (file: File) => {
+      setUploading((n) => n + 1);
+      try {
+        const form = new FormData();
+        form.append('file', file);
+        const a = await api<AttachmentView>(`/api/pages/${id}/attachments`, { method: 'POST', body: form });
+        return imageSrcOf(a.id);
+      } finally {
+        setUploading((n) => n - 1);
+      }
+    },
+    [id],
+  );
   // 실시간 편집기의 문서 — 저장하고 보기로가 스냅숏을 싣는다 (P13 D.7)
   const ydoc = useRef<Y.Doc | null>(null);
   const onDoc = useCallback((d: Y.Doc | null) => {
@@ -309,9 +326,9 @@ function PageEditorScreen() {
           <button
             type="button"
             className="primary"
-            title={collab ? '지금 바로 버전을 남기고 보기로 간다' : undefined}
+            title={uploading ? '그림을 다 올린 뒤에 저장한다' : collab ? '지금 바로 버전을 남기고 보기로 간다' : undefined}
             onClick={() => void save()}
-            disabled={busy || conflict !== null || offline}
+            disabled={busy || conflict !== null || offline || uploading > 0}
           >
             {busy ? '저장 중…' : collab ? '저장하고 보기로' : '저장'}
           </button>
@@ -392,6 +409,7 @@ function PageEditorScreen() {
                   labelledBy={BODY_LABEL_ID}
                   scrollMargin={EDIT_SCROLL_MARGIN}
                   toolbar="full"
+                  uploadImage={uploadImage}
                 />
               ) : (
                 <Editor
@@ -401,6 +419,7 @@ function PageEditorScreen() {
                   labelledBy={BODY_LABEL_ID}
                   scrollMargin={EDIT_SCROLL_MARGIN}
                   toolbar="full"
+                  uploadImage={uploadImage}
                 />
               )}
             </div>

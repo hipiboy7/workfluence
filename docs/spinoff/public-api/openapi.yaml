@@ -43,7 +43,7 @@ info:
     토큰: 사람이 화면(내 정보 → API 토큰)에서 발급·폐기한다 — 이 API에는 발급·폐기 경로가 없다. 유효기간은 발급할 때 고르며 기본 90일·최대 365일, 사람마다 10개까지. 갱신은 없다 — 만료·폐기되면 사람이 새로 발급해 넘긴다. 비밀번호 변경·정지·강제 종료는 토큰을 모두 끊는다.
     오류 코드 — 401: `TOKEN_MISSING`(헤더 없음)·`TOKEN_INVALID`(서명·형식이 틀림)·`TOKEN_UNKNOWN`(서명은 맞는데 그 번호·주인의 발급 기록이 없음)·`TOKEN_EXPIRED`(만료)·`TOKEN_REVOKED`(폐기)·`ACCOUNT_INACTIVE`(주인이 정지됨 등 활성이 아님) — 모두 사람이 새 토큰을 받거나 풀어야 하니 재시도하지 말고 멈춘다. 403: `INSUFFICIENT_SCOPE`·`FORBIDDEN`·`PASSWORD_CHANGE_REQUIRED`(주인이 화면에서 비밀번호를 바꿔야 토큰을 쓸 수 있음). 400: `INVALID_REQUEST`(`message`가 칸과 까닭을 말한다)·`INVALID_JSON`. 404: `NOT_FOUND`·`SPACE_NOT_FOUND` 등. 409: 각 동작의 409 설명을 본다. 413: `PAYLOAD_TOO_LARGE`·`TOO_LARGE_FOR_JSON`. 429: `RATE_LIMITED`. 503: `API_DISABLED`(서버에서 공개 API를 꺼 둠). 500: `INTERNAL` — `requestId`를 운영자에게 알린다.
     고칠 때: 페이지 고치기는 본문 **전체 교체**다(부분 수정이 없다). 읽은 `currentVersionNo`를 `baseVersionNo`로 꼭 보낸다 — 그래야 그 사이 남의 고침을 덮지 않는다(안 보내면 400). 같은 요청을 되풀이해도 중복을 막는 키는 없다: 만들기(POST)는 실패해도 만들어졌을 수 있으니 다시 보내기 전에 목록으로 확인한다.
-    `format`: 쿼리의 `format`은 **응답**에 실을 본문 형식이고, 요청 본문의 `format`은 **보내는** `body`의 형식이다(둘은 따로 정한다). 마크다운은 원시 HTML·그림 문법·허용 밖 링크를 받지 않고 400이다.
+    `format`: 쿼리의 `format`은 **응답**에 실을 본문 형식이고, 요청 본문의 `format`은 **보내는** `body`의 형식이다(둘은 따로 정한다). 마크다운은 원시 HTML·허용 밖 링크를 받지 않고 400이다. 그림 `![설명](주소)`은 첨부의 `href`만 받는다 — 그 첨부가 달린 페이지를 볼 수 있는 사람에게만 보인다. 할 일은 `- [ ]`·`- [x]`, 안내 상자는 `> [!NOTE]`·`[!TIP]`·`[!WARNING]`·`[!CAUTION]`로 시작하는 인용, 제목에서 만드는 목차는 `[TOC]` 한 줄이다.
     목록: 쪽 나누기가 없다. 모두 `limit`까지만 돌려주고(동작마다 최대값이 다르다) 넘는 것은 잘린다 — 많으면 스페이스·검색어·기간으로 조건을 좁혀 나누어 받는다. `GET /users`만 `offset`·`total`을 쓴다.
     채팅 실시간 연결: 사람 없이 도는 클라이언트(에이전트)는 WebSocket `GET /api/v1/chat/ws`(wss)로 새 메시지를 받고 보낸다 — OpenAPI가 WebSocket을 표현하지 못해 여기 적는다. 업그레이드 요청에 `Authorization: Bearer <토큰>`을 보낸다(토큰을 주소의 질의로 주면 401 — 주소는 로그에 남는다). 연결 하나로 내가 참여한 **모든 방**의 새 메시지가 온다. 토큰의 read가 있어야 연결되고(없으면 403), 메시지를 보내려면 write가 더 있어야 한다. 모든 프레임은 JSON 글 한 덩어리다.
     서버가 보내는 프레임(`type`): `hello`(연결 직후 한 번 — `userId`, 참여한 방 `roomIds`) · `message`(방의 새 메시지 — `roomId`·`seq`·`senderId`·`body`·`createdAt`, 내가 보낸 것도 온다) · `ack`(내가 보낸 `send`의 결과 — `clientMsgId`·`roomId`·`seq`·`createdAt`) · `room`(내가 방에 들었거나 나갔다(`change`=joined|left), 또는 내가 든 방의 참여자가 바뀌었다(`members`) — `roomId`와 `change`. 방이 새로 생기면 연결을 다시 열지 않아도 이 프레임이 온다) · `error`(보낸 것 하나를 거절 — `code`·`roomId`·`clientMsgId`, 연결은 그대로). 클라이언트가 보내는 프레임은 하나다: `{"type":"send","roomId":"…","body":"…","clientMsgId":"(선택)"}`. `error.code`: `EMPTY`·`TOO_LONG`·`BAD_CHAR`(본문) · `ROOM_NOT_FOUND`(참여하지 않은 방) · `INSUFFICIENT_SCOPE`(read 토큰) · `RATE_LIMITED`(사용자마다 분당 한도 — 기본 60. 연결·토큰을 여럿 열어도, REST로 보내도 한 예산).
@@ -2912,7 +2912,7 @@ paths:
       tags:
         - pages
     post:
-      description: "필수는 `space`(이름이나 id)·`title`·`body`뿐이다. 부모를 안 주면 맨 위, 위치는 맨 끝에 만들고 서버가 정한 값을 응답이 말한다. 본문은 마크다운이 기본이다(`format`=json이면 문서 객체). 원시 HTML·그림·허용 밖 링크는 400이다."
+      description: "필수는 `space`(이름이나 id)·`title`·`body`뿐이다. 부모를 안 주면 맨 위, 위치는 맨 끝에 만들고 서버가 정한 값을 응답이 말한다. 본문은 마크다운이 기본이다(`format`=json이면 문서 객체). 원시 HTML·이 위키의 첨부가 아닌 그림·허용 밖 링크는 400이다."
       operationId: pages.create
       parameters:
         - description: "응답에 실을 본문 형식 — markdown(기본)·json·text"
@@ -4317,7 +4317,7 @@ paths:
         - pages
   "/pages/{pageId}/attachments":
     get:
-      description: "`href`는 본문에 `[이름](주소)`로 넣으면 사람이 눌러 받는 주소다(문서에는 그림 노드가 없어 링크로 건다)."
+      description: "`href`는 본문에 넣는 주소다 — `[이름](주소)`면 사람이 눌러 받고, 그림 파일(png·jpg·gif·webp)이면 `![설명](주소)`로 본문에 그림이 보인다."
       operationId: attachments.list
       parameters:
         - description: "페이지의 id"

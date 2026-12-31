@@ -1,6 +1,6 @@
 import { getSchema } from '@tiptap/core';
 import type { ContentMatch, NodeType } from '@tiptap/pm/model';
-import { ALLOWED_CHILDREN, ALLOWED_MARKS, ALLOWED_NODES, FIRST_CHILD, MARKS_IN, NON_EMPTY_NODES } from '@workfluence/shared';
+import { ALLOWED_CHILDREN, ALLOWED_MARKS, ALLOWED_NODES, FIRST_CHILD, MARKS_IN, NON_EMPTY_NODES, REQUIRED_ATTRS } from '@workfluence/shared';
 import { describe, expect, it } from 'vitest';
 import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
 import { editorExtensions, linkAllowed, relWithoutOpener, sliceWithoutOpener } from './extensions';
@@ -72,6 +72,18 @@ describe('편집기 스키마 = 서버 허용 목록 (FR-1007)', () => {
       const allowed = ALLOWED_NODES[name].filter((k) => !(name === 'doc' && k === 'schemaVersion'));
       expect([name, sorted(Object.keys(type.spec.attrs ?? {}))]).toEqual([name, sorted(allowed)]);
     }
+  });
+
+  it('**없으면 안 되는 속성이 같다** — 편집기에서 기본값이 없는 속성 (P22 FR-2502)', () => {
+    for (const [name, type] of Object.entries(schema.nodes)) {
+      const required = Object.entries(type.spec.attrs ?? {}).filter(([, a]) => !Object.hasOwn(a, 'default')).map(([k]) => k);
+      expect([name, required]).toEqual([name, [...(REQUIRED_ATTRS[name] ?? [])]]);
+    }
+  });
+
+  it('그림 올리기를 켜도 스키마가 같다', () => {
+    const other = getSchema(editorExtensions({ upload: async () => '' }));
+    expect(Object.keys(other.nodes)).toEqual(Object.keys(schema.nodes));
   });
 
   it('마크 이름과 속성 키가 같다', () => {

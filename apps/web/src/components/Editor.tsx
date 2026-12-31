@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import { emptyDocument, type DocNode } from '@workfluence/shared';
 import { editorExtensions } from './extensions';
 import { FormatToolbar } from './FormatToolbar';
+import type { UploadImage } from './imageUpload';
 import { stuckBarsHeight } from './stickyBars';
 
 /**
@@ -64,6 +65,7 @@ export function Editor({
   scrollMargin,
   onEdit,
   toolbar,
+  uploadImage,
 }: {
   value: DocNode;
   onChange?: (doc: DocNode) => void;
@@ -81,13 +83,17 @@ export function Editor({
   scrollMargin?: ScrollMargin;
   /** 서식 단추 줄 — 편집 화면은 전체 줄, 댓글 칸은 짧은 줄(P19 FR-2020·2021). 쓰는 칸일 때만 그린다(FR-2027) */
   toolbar?: 'full' | 'compact';
+  /** 그림 파일을 올리는 함수 — 주면 그림 넣기·붙여 넣기·끌어 놓기가 된다 (P22 FR-2511). 댓글 칸은 주지 않는다. 처음 그릴 때 있는지로 정한다 */
+  uploadImage?: UploadImage;
 }) {
+  const upload = useRef(uploadImage);
+  upload.current = uploadImage;
   // 편집기가 마지막으로 알린 값 — 부모가 그 값을 그대로 돌려주면(댓글 칸의 `value={draft}`) 따라가지 않는다(아래)
   const emitted = useRef<DocNode | null>(null);
   const editor = useEditor({
     editorProps: propsOf(editable, ariaLabel, labelledBy, scrollMargin),
     // 실시간 편집기와 **같은 목록**이다 — 서버 허용 목록과의 대조는 `extensions.spec.ts` (P9 D.7)
-    extensions: editorExtensions(),
+    extensions: editorExtensions(uploadImage ? { upload: (f) => upload.current!(f) } : {}),
     content: value,
     editable,
     onUpdate: ({ editor: e, transaction }) => {

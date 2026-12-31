@@ -326,7 +326,7 @@ export type V1AttachmentView = {
   createdAt: string;
   /** 이 API로 받는 주소 */
   url: string;
-  /** 위키 안의 주소 — 본문에 `[이름](주소)`로 넣으면 사람이 눌러 받는다. 문서에는 그림 노드가 없어 링크로 건다 */
+  /** 위키 안의 주소 — 본문에 `[이름](주소)`로 넣으면 사람이 눌러 받고, 그림이면 `![설명](주소)`로 본문에 보인다 (P22 FR-2551) */
   href: string;
 };
 export type V1AttachmentJson = { id: string; filename: string; mime: string; size: number; encoding: 'utf8' | 'base64'; content: string };

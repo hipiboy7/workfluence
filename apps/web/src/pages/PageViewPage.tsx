@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { can, pageMarkdown, pageText, type DocNode, type PageSummary, type PageView, type SpaceView } from '@workfluence/shared';
+import { can, headingsOf, pageMarkdown, pageText, type PageSummary, type PageView, type SpaceView } from '@workfluence/shared';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import { writeClipboard } from '../components/clipboard';
@@ -18,7 +18,6 @@ import { SpaceSideNav, announceTreeChanged } from '../layout/SpaceSideNav';
 
 /** 스페이스와 그 트리 — 빵부스러기와 왼쪽 칸이 같이 쓴다. 트리를 읽지 못하면 `null`이다(빵부스러기는 스페이스 / 페이지만) */
 type Context = { space: SpaceView; pages: PageSummary[] | null };
-type TocHeading = { index: number; level: number; text: string };
 
 const LOAD_FAILED_TITLE = '페이지를 열 수 없다';
 /** 스크롤 강조 기준선 — 위 막대(54px) + 여유(42px) 위로 올라간 마지막 제목을 현재 절로 본다 */
@@ -36,32 +35,6 @@ function ancestorsOf(page: PageSummary, pages: readonly PageSummary[]): PageSumm
     cur = cur.parentId ? byId.get(cur.parentId) : undefined;
   }
   return chain;
-}
-
-/** ProseMirror 문서 JSON에서 비어 있지 않은 제목(H1~H3)을 뽑아 자동 목차를 만든다 — DOM 조회(`docHeadingEls`)와 같은 기준(빈 제목 제외)을 쓴다 */
-function plainText(node: DocNode): string {
-  if (typeof node.text === 'string') return node.text;
-  if (!Array.isArray(node.content)) return '';
-  return node.content.map((c) => plainText(c)).join('');
-}
-
-function extractHeadings(doc: DocNode): TocHeading[] {
-  const out: TocHeading[] = [];
-  const walk = (n: DocNode) => {
-    if (n.type === 'heading') {
-      const level = Number((n.attrs as { level?: number } | undefined)?.level ?? 2);
-      const text = plainText(n).trim();
-      if (text && level >= 1 && level <= 3) {
-        out.push({ index: out.length, level, text });
-      }
-      return;
-    }
-    if (Array.isArray(n.content)) {
-      for (const child of n.content) walk(child);
-    }
-  };
-  walk(doc);
-  return out;
 }
 
 /**
@@ -137,10 +110,10 @@ export function PageViewPage() {
     return [{ label: here.space.name, to: `/spaces/${page.spaceId}` }, ...parents.map((p) => ({ label: p.title, to: `/pages/${p.id}` })), { label: page.title }];
   }, [page, here]);
 
-  const headings = useMemo(() => (current ? extractHeadings(current.content) : []), [current]);
+  const headings = useMemo(() => (current ? headingsOf(current.content) : []), [current]);
   const showToc = !wide && headings.length >= 2;
 
-  /** 본문 DOM 안의 비어 있지 않은 H1~H3만 뽑는다 — `extractHeadings`와 번호가 1:1로 맞고 댓글 안의 제목은 빠진다 */
+  /** 본문 DOM 안의 비어 있지 않은 H1~H3만 뽑는다 — `headingsOf`와 번호가 1:1로 맞고 댓글 안의 제목은 빠진다 */
   const docHeadingEls = useCallback(
     () =>
       [...(bodyRef.current?.querySelectorAll<HTMLElement>('.ProseMirror h1, .ProseMirror h2, .ProseMirror h3') ?? [])].filter(
