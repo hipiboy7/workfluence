@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router';
 import { BACKGROUND_HEADER, BACKGROUND_HEADER_VALUE, BACKGROUND_POLL_PATH, NOTIFICATION_PANEL_LIMIT, NOTIFICATION_POLL_MS, type NotificationView } from '@workfluence/shared';
 import { api } from '../api';
 import { useAuth } from '../auth';
+import { onFrameFocus } from './dockFrame';
 import { BellIcon } from './icons';
 import { NotificationText } from './NotificationText';
 import { Notice } from './ui';
@@ -73,7 +74,9 @@ export function NotificationBell() {
     };
     document.addEventListener('keydown', onKey);
     document.addEventListener('mousedown', onDown);
+    const offFrame = onFrameFocus(() => setOpen(false));
     return () => {
+      offFrame();
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('mousedown', onDown);
     };

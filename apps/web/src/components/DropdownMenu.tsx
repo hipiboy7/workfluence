@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { onFrameFocus } from './dockFrame';
 
 type DropdownMenuProps = {
   /** 바깥 감싸개 클래스 (예: `account-menu`, `more-menu`) */
@@ -59,13 +60,16 @@ export function DropdownMenu({
     };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
+    const offFrame = onFrameFocus(() => setOpen(false));
     return () => {
+      offFrame();
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('keydown', onKey);
     };
   }, [open]);
 
-  const items = () => [...(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+  // 고르기 항목(`menuitemradio` — 계정 메뉴의 화면)도 화살표로 지난다
+  const items = () => [...(menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
 
   const focusItem = (idx: number) => {
     setTimeout(() => {

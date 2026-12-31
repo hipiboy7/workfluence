@@ -223,6 +223,24 @@ describe('목록과 상한 (FR-1131~1133)', () => {
   });
 });
 
+describe('빈 대화의 추천 (P24 FR-2705)', () => {
+  it('**쓰던 질문을 지우지 않는다** — 첫머리를 앞에 붙이고, 다시 누르거나 다른 추천을 누르면 첫머리만 바뀐다', async () => {
+    renderAt('/llm');
+    const summary = await screen.findByRole('button', { name: /회의록 요약/ });
+    const box = screen.getByLabelText<HTMLTextAreaElement>('질문');
+    fireEvent.change(box, { target: { value: '쓰던 글' } });
+    fireEvent.click(summary);
+    const once = box.value;
+    expect(once).toMatch(/^아래 회의록을 [^]+\n\n쓰던 글$/);
+    fireEvent.click(summary);
+    expect(box.value).toBe(once);
+    fireEvent.click(screen.getByRole('button', { name: /코드 설명/ }));
+    expect(box.value).toMatch(/^아래 코드가 [^]+\n\n쓰던 글$/);
+    expect(box.value).not.toContain('회의록');
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+  });
+});
+
 describe('묻기 (FR-1110~1122)', () => {
   it('**흘러나오는 동안 답이 보이고 중지가 있다** — 끝나면 저장된 대화로 옮긴다', async () => {
     const s = stream(

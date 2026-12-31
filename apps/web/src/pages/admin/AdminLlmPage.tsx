@@ -3,6 +3,7 @@ import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'reac
 import { api } from '../../api';
 import { useConfirm } from '../../components/ConfirmDialog';
 import { FormActions, FormRow, FormRows, FormSection, Notice, Page, PageHeader, StatusBadge } from '../../components/ui';
+import { useDock } from '../../dock';
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const EMPTY = { name: '', baseUrl: '', model: '', apiKey: '' };
@@ -36,6 +37,7 @@ export function AdminLlmPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [area, setArea] = useState<Area>('list');
   const [confirm, dialog] = useConfirm();
+  const { status: dock } = useDock();
 
   const load = useCallback(
     () =>
@@ -146,6 +148,12 @@ export function AdminLlmPage() {
         title="LLM 연결"
         description='사내 LLM 서버(OpenAI 호환 — vLLM)를 등록하면 모든 사용자가 "LLM 질문" 메뉴에서 쓴다. 지우면 곧바로 못 쓴다. 등록·삭제는 감사로그에 남는다.'
       />
+      {/* 등록은 그대로 할 수 있다 — 모듈을 떼면 바로 다시 쓴다 (P25 A절 쟁점 3) */}
+      {dock?.enabled && (
+        <Notice kind="info" role="note">
+          지금은 도우미 모듈이 답한다 — 여기에 등록한 LLM은 쓰이지 않는다. 모듈을 떼면 다시 쓴다.
+        </Notice>
+      )}
 
       <h2>등록된 연결{listState === 'ok' ? ` ${rows.length}개` : ''}</h2>
       {notices('list')}

@@ -1,4 +1,5 @@
 import { isChatNotice, type ChatMessageView, type ChatRoomView } from '@workfluence/shared';
+import { TONES } from './tones';
 
 /**
  * 채팅 화면의 상태 계산 — React 밖의 순수 함수 (P21_설계서_Chat G절, 3절 "상태 기계는 React 밖에서 Node로 시험한다").
@@ -47,8 +48,8 @@ export function totalUnread(rooms: ChatRoomView[]): number {
   return rooms.reduce((n, r) => n + r.unread, 0);
 }
 
-/** 말풍선 바탕색의 수 — `styles.css`의 `.chat-msg.tone-0`~`tone-9`와 같게 둔다 */
-export const CHAT_TONES = 10;
+/** 말풍선 바탕색의 수 — `styles.css`의 `.chat-msg.tone-0`~`tone-9`가 사람별 색을 면에 섞는다 */
+export const CHAT_TONES = TONES.length;
 
 /**
  * 방 참여자마다 바탕색 번호를 임의로 하나씩 준다(F-018). 참여자 목록의 차례대로 0, 1, 2… — 방 안에서는 `CHAT_TONES`명까지 겹치지 않는다.

@@ -19,7 +19,7 @@
 | 필요한 것 | 확인 |
 |---|---|
 | Docker 24 이상 | `docker --version` |
-| Docker Compose v2 이상 (띄어 쓴 `docker compose`) | `docker compose version` |
+| Docker Compose v2.24 이상 (띄어 쓴 `docker compose`) | `docker compose version` |
 | git | `git --version` |
 | 도커가 쓰는 디스크의 여유 5GB 이상 | `df -h /var/lib/docker` — 이 서버는 데이터 디스크다(`CLAUDE.md` 8.2절) |
 | `openssl` | `openssl version` — 4절에서 비밀번호를 만든다 |
@@ -74,7 +74,7 @@ export NODE_USE_ENV_PROXY=1
 
 | # | 항목 | 어느 단계에서 나오나 | 목표 |
 |---|---|---|---|
-| 1 | Docker 버전과 Compose 버전 | 3절 | 24 이상, v2 이상 |
+| 1 | Docker 버전과 Compose 버전 | 3절 | 24 이상, v2.24 이상 |
 | 2 | 디스크 여유 | 3절 | 5GB 이상 |
 | 3 | 빌드한 커밋과 **이미지 크기** | 5절 | **400MB 이하** |
 | 4 | **기동 시간** | 7절 | **30초 이내** |

@@ -14,6 +14,7 @@ import { NotificationsModule } from './notifications/notifications.module';
 import { APP_ENV, ConfigModule, loadEnv } from './config/config.module';
 import { RevocationModule } from './common/revocation.bus';
 import { DbModule } from './db/db.module';
+import { DockModule } from './dock/dock.module';
 import { HealthController } from './health/health.controller';
 import { LabelsModule } from './labels/labels.module';
 import { ApiTokensModule } from './api-tokens/api-tokens.module';
@@ -79,6 +80,8 @@ function resolveWebDist(): string {
     TemplatesModule,
     // Phase 10 — 사내 LLM 질문 (P10_설계서_Llm)
     LlmModule,
+    // Phase 25 — 'LLM 질문' 자리에 끼운 바깥의 대화 모듈 (P25_설계서_Dock). 중계는 `bootstrap.ts`가 미들웨어로 세운다
+    DockModule,
     ChatModule,
     // 공개 API 토큰 (docs/spinoff/public-api)
     ApiTokensModule,

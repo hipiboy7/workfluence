@@ -137,7 +137,7 @@ describe('감사 기록 단계 (P17 F-010 10번, FR-1840) — 필수는 늘, 양
 
   it('1(최소)은 거기에 첨부 받기·HTML 내보내기·메일 발송 성공·LLM 질문을 더 뺀다 — 나머지는 필수다', () => {
     expect(new Set(dropped(1))).toEqual(
-      new Set(['page.collab.save', 'attachment.download', 'page.export', 'mail.send', 'llm.ask']),
+      new Set(['page.collab.save', 'attachment.download', 'page.export', 'mail.send', 'llm.ask', 'dock.ask']),
     );
   });
 

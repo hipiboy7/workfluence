@@ -2,28 +2,70 @@
  * 아이콘 (P17 설계서 J.5.12) — 이 파일 안의 SVG다. 외부 자원·아이콘 묶음을 쓰지 않는다(`CLAUDE.md` 7절, J.9-1).
  * 늘 글이나 이름(`aria-label`)과 함께 쓴다 — 그림만으로 뜻을 전하지 않는다. `currentColor`라 글자색을 따른다
  */
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 
 const Svg = ({ children, size = 18 }: { children: ReactNode; size?: number }) => (
-  <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
+  <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
     {children}
   </svg>
 );
 
-/** workfluence 브랜드 마크 (B안 — 깊은 남색 배경에 문서 흐름과 황금빛 포인트) */
-export const BrandMark = ({ size = 24, light = false }: { size?: number; light?: boolean }) => (
-  <svg viewBox="0 0 28 28" width={size} height={size} aria-hidden="true" focusable="false" className="brand-mark">
-    <rect x="1" y="1" width="26" height="26" rx="7" fill={light ? '#ffffff' : '#142748'} />
-    <path
-      d="M6.5 9.5L10.3 19.5L14 11.8L17.7 19.5L21.5 9.5"
-      fill="none"
-      stroke={light ? '#142748' : '#ffffff'}
-      strokeWidth="2.4"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-    <circle cx="14" cy="7.2" r="1.6" fill="#d97706" />
-  </svg>
+/** 상표 표지의 색 — SVG 안이라 토큰을 쓰지 못한다. 두 테마에서 같다 (P24 FR-2709). 로그인 왼쪽 면의 그러데이션(`styles.css`의 `--brand-from`·`--brand-to`)과 같은 값이다 */
+export const BRAND_COLORS = { from: '#2458d3', to: '#14327d', stroke: '#ffffff', dot: '#d97706' } as const;
+
+/** workfluence 브랜드 마크 — 파란 네모 안의 문서 흐름과 호박색 점. `light`는 짙은 면 위에 놓는 흰 네모다 */
+export const BrandMark = ({ size = 24, light = false }: { size?: number; light?: boolean }) => {
+  // 한 화면에 둘이 있어도 그러데이션의 이름이 겹치지 않게
+  const id = useId();
+  return (
+    <svg viewBox="0 0 28 28" width={size} height={size} aria-hidden="true" focusable="false" className="brand-mark">
+      {!light && (
+        <linearGradient id={id} x1="1" y1="1" x2="27" y2="27" gradientUnits="userSpaceOnUse">
+          <stop stopColor={BRAND_COLORS.from} />
+          <stop offset="1" stopColor={BRAND_COLORS.to} />
+        </linearGradient>
+      )}
+      <rect x="1" y="1" width="26" height="26" rx="7" fill={light ? BRAND_COLORS.stroke : `url(#${id})`} />
+      <path
+        d="M6.5 9.5L10.3 19.5L14 11.8L17.7 19.5L21.5 9.5"
+        fill="none"
+        stroke={light ? BRAND_COLORS.from : BRAND_COLORS.stroke}
+        strokeWidth="2.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="14" cy="7.2" r="1.6" fill={BRAND_COLORS.dot} />
+    </svg>
+  );
+};
+
+/** 어둡게 보기 — 달 */
+export const MoonIcon = () => (
+  <Svg>
+    <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" />
+  </Svg>
+);
+
+/** 밝게 보기 — 해 */
+export const SunIcon = () => (
+  <Svg>
+    <circle cx="12" cy="12" r="4" />
+    <path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4" />
+  </Svg>
+);
+
+/** 보내기 — 위 화살표 */
+export const SendIcon = () => (
+  <Svg>
+    <path d="M12 19V5M6 11l6-6 6 6" />
+  </Svg>
+);
+
+/** 멈춤 — 네모 */
+export const StopIcon = () => (
+  <Svg size={16}>
+    <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" />
+  </Svg>
 );
 
 export const FileIcon = () => (

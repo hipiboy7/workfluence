@@ -131,6 +131,8 @@ export const AUDIT_ACTIONS = [
   'llm.provider.delete',
   'llm.ask',
   'llm.conversation.purge',
+  // Phase 25 (P25_설계서_Dock FR-2808) — 끼운 대화 모듈에 보낸 질문. **내용 없이** 누가·언제·본문 바이트 수·결과 상태만
+  'dock.ask',
   // Phase 19 (P19_설계서_Recovery FR-2010) — 비밀번호를 잊었을 때. 메일 재설정 요청(맞았나·보냈나), 링크로 새 비밀번호를 정함(성공·까닭),
   // email이 기억나지 않아 시스템 관리자에게 확인 요청. 관리자에게 초기화 요청은 `auth.password.recover` 그대로
   'auth.password.reset.request',
@@ -213,6 +215,17 @@ export const LOG_EVENTS = [
   'llm.audit_failed',
   'llm.sweep_done',
   'llm.sweep_failed',
+  // 도킹 — 바깥의 대화 모듈 중계 (P25). 모듈·입력 탓은 warn, 우리 쪽은 error
+  'dock.enabled',
+  'dock.disabled',
+  'dock.upstream_down',
+  'dock.contract_mismatch',
+  'dock.recovered',
+  'dock.proxy_failed',
+  'dock.stop_failed',
+  'dock.audit_failed',
+  'dock.revoked',
+  'dock.recheck_failed',
   // 실시간 편집
   'collab.disabled',
   'collab.enabled',

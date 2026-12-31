@@ -7,11 +7,15 @@ import { ChatInvite } from '../components/ChatInvite';
 import { ChatNewRoom } from '../components/ChatNewRoom';
 import { useConfirm } from '../components/ConfirmDialog';
 import { ChatSideNav } from '../components/ChatSideNav';
+import { SendIcon } from '../components/icons';
 import { ChatSendError, createChatLink, type ChatLinkState, type ChatSocketLike } from '../components/chatLink';
 import { addressOf, addressTo, applyMessageToRooms, lastSeqOf, memberTones, mentionCandidates, mergeMessages, roomTitle, senderName } from '../components/chatState';
 import { EmptyState, Notice, Page, PageHeader, useDocumentTitle } from '../components/ui';
 import { SideSlot } from '../layout/AppLayout';
 
+const toPageEnd = () => {
+  document.documentElement.scrollTop = document.documentElement.scrollHeight;
+};
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /** 연결 주소 — 같은 출처. 세션 쿠키가 따라간다 */
@@ -65,7 +69,7 @@ export function ChatPage() {
   messagesRef.current = messages;
   /** 처음 메시지를 받아 온 방 — 받기 전에 온 실시간 메시지로 목록이 생겨도 "받았다"로 치지 않는다(코드 리뷰 2) */
   const loadedRef = useRef(new Set<string>());
-  const listEnd = useRef<HTMLLIElement | null>(null);
+  const composeRef = useRef<HTMLFormElement | null>(null);
 
   const room = useMemo(() => rooms?.find((r) => r.id === viewing) ?? null, [rooms, viewing]);
   useDocumentTitle(room ? roomTitle(room, meId) : '채팅');
@@ -166,10 +170,26 @@ export function ChatPage() {
     void api(`/api/chat/rooms/${viewing}/read`, { method: 'PUT', json: { seq: lastSeq } }).catch(() => undefined);
   }, [viewing, lastSeq]);
 
-  // 새 메시지가 오면 맨 아래로
+  // 새 메시지가 오면 맨 아래로 — **문서의 끝**까지 내린다. 마지막 메시지에 맞추면 아래에 붙박인 입력 상자가 그 메시지를 가린다 (P24 병합 전 검토)
   useEffect(() => {
-    listEnd.current?.scrollIntoView?.({ block: 'end' });
+    toPageEnd();
   }, [viewing, lastSeq]);
+
+  // 맨 아래를 보고 있을 때 입력 상자가 커지면(여러 줄) 커진 만큼 따라 내린다 — 위쪽을 읽고 있으면 움직이지 않는다
+  const composing = !!viewing && !(rooms && !room);
+  useEffect(() => {
+    const form = composeRef.current;
+    if (!composing || !form || typeof ResizeObserver === 'undefined') return;
+    let height = form.offsetHeight;
+    const watch = new ResizeObserver(() => {
+      const grew = form.offsetHeight - height;
+      height = form.offsetHeight;
+      const page = document.documentElement;
+      if (grew > 0 && page.scrollHeight - page.clientHeight - page.scrollTop <= grew + 2) toPageEnd();
+    });
+    watch.observe(form);
+    return () => watch.disconnect();
+  }, [composing]);
 
   const tones = useMemo(() => (room ? memberTones(room) : new Map<string, number>()), [room]);
   const toneClass = (userId: string): string => (tones.has(userId) ? ` tone-${tones.get(userId)}` : '');
@@ -341,82 +361,93 @@ export function ChatPage() {
                 </p>
               </li>
             ))}
-            <li ref={listEnd} aria-hidden="true" />
           </ul>
           <form
+            ref={composeRef}
             className="chat-compose"
             onSubmit={(e) => {
               e.preventDefault();
               submit();
             }}
           >
-            {candidates && (
-              <ul className="chat-mention" id="chat-mention" role="listbox" aria-label="받는 사람">
-                {candidates.map((m, i) => (
-                  <li
-                    key={m.userId}
-                    id={`chat-mention-${m.userId}`}
-                    role="option"
-                    aria-selected={i === pick % candidates.length}
-                    className={i === pick % candidates.length ? 'active' : undefined}
-                    // 누르는 동안 입력칸의 초점을 잃지 않게 — 클릭으로 고른다
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => choose(m)}
-                  >
-                    <strong>{m.displayName}</strong> <span className="muted">{m.username}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <div className="chat-draft">
-              {addressee && (
-                <p className="chat-addressee">
-                  <span className="chat-to">@{addressee.displayName}</span>에게 말한다
-                </p>
+            <div className="compose-box">
+              {candidates && (
+                <ul className="chat-mention" id="chat-mention" role="listbox" aria-label="받는 사람">
+                  {candidates.map((m, i) => (
+                    <li
+                      key={m.userId}
+                      id={`chat-mention-${m.userId}`}
+                      role="option"
+                      aria-selected={i === pick % candidates.length}
+                      className={i === pick % candidates.length ? 'active' : undefined}
+                      // 누르는 동안 입력칸의 초점을 잃지 않게 — 클릭으로 고른다
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => choose(m)}
+                    >
+                      <strong>{m.displayName}</strong> <span className="muted">{m.username}</span>
+                    </li>
+                  ))}
+                </ul>
               )}
-              <label className="sr-only" htmlFor="chat-draft">
-                메시지
-              </label>
-              <textarea
-                id="chat-draft"
-                ref={draftRef}
-                rows={2}
-                value={draft}
-                placeholder="메시지를 쓴다 (Enter 보내기 · Shift+Enter 줄바꿈 · 맨 앞에 @를 치면 받는 사람을 고른다)"
-                aria-controls={candidates ? 'chat-mention' : undefined}
-                aria-autocomplete="list"
-                aria-activedescendant={candidates ? `chat-mention-${candidates[pick % candidates.length]!.userId}` : undefined}
-                onChange={(e) => changeDraft(e.target.value)}
-                onKeyDown={(e) => {
-                if (candidates && !e.nativeEvent.isComposing) {
-                  // 후보가 보이는 동안 위·아래는 고르는 줄을, Enter·Tab은 고르기를, Esc는 닫기를 한다 — 보내지 않는다
-                  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                    e.preventDefault();
-                    setPick((p) => (p + (e.key === 'ArrowDown' ? 1 : candidates.length - 1)) % candidates.length);
-                    return;
-                  }
-                  if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) {
-                    e.preventDefault();
-                    choose(candidates[pick % candidates.length]!);
-                    return;
-                  }
-                  if (e.key === 'Escape') {
-                    e.preventDefault();
-                    setMentionClosed(true);
-                    return;
-                  }
-                }
-                // 한글 조합 중의 Enter는 보내지 않는다
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  submit();
-                }
-              }}
-              />
+              <div className="chat-draft">
+                {addressee && (
+                  <p className="chat-addressee">
+                    <span className="chat-to">@{addressee.displayName}</span>에게 말한다
+                  </p>
+                )}
+                <label className="sr-only" htmlFor="chat-draft">
+                  메시지
+                </label>
+                <textarea
+                  id="chat-draft"
+                  ref={draftRef}
+                  rows={2}
+                  value={draft}
+                  placeholder="메시지를 쓴다"
+                  aria-describedby="chat-draft-help"
+                  aria-controls={candidates ? 'chat-mention' : undefined}
+                  aria-autocomplete="list"
+                  aria-activedescendant={candidates ? `chat-mention-${candidates[pick % candidates.length]!.userId}` : undefined}
+                  onChange={(e) => changeDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (candidates && !e.nativeEvent.isComposing) {
+                      // 후보가 보이는 동안 위·아래는 고르는 줄을, Enter·Tab은 고르기를, Esc는 닫기를 한다 — 보내지 않는다
+                      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        setPick((p) => (p + (e.key === 'ArrowDown' ? 1 : candidates.length - 1)) % candidates.length);
+                        return;
+                      }
+                      if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) {
+                        e.preventDefault();
+                        choose(candidates[pick % candidates.length]!);
+                        return;
+                      }
+                      if (e.key === 'Escape') {
+                        e.preventDefault();
+                        setMentionClosed(true);
+                        return;
+                      }
+                    }
+                    // 한글 조합 중의 Enter는 보내지 않는다
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      submit();
+                    }
+                  }}
+                />
+              </div>
+              <div className="compose-row">
+                <span className="compose-end">
+                  <button type="submit" className="send" disabled={!live || !draft.trim()} title="보내기 (Enter)">
+                    <SendIcon />
+                    <span className="sr-only">보내기</span>
+                  </button>
+                </span>
+              </div>
             </div>
-            <button type="submit" disabled={!live || !draft.trim()}>
-              보내기
-            </button>
+            <p id="chat-draft-help" className="compose-help">
+              Enter 보내기 · Shift+Enter 줄바꿈 · 맨 앞에 @를 치면 받는 사람을 고른다
+            </p>
           </form>
         </section>
       )}

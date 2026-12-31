@@ -97,6 +97,11 @@ services:
       WF_LLM_TIMEOUT_MS: ${WF_LLM_TIMEOUT_MS:-600000}
       # 공개 API (docs/spinoff/public-api) — 토큰 서명 키는 **deploy/.env에만** 둔다. 비면 공개 API가 꺼진다
       WF_API_JWT_SECRET: ${WF_API_JWT_SECRET:-}
+      # Phase 25 — 도킹(바깥의 대화 모듈, P25_설계서_Dock). 주소가 비면 쓰지 않는다. 비밀 글은 **deploy/.env에만** 둔다 — 모듈과 같은 값이다
+      WF_DOCK_URL: ${WF_DOCK_URL:-}
+      WF_DOCK_SECRET: ${WF_DOCK_SECRET:-}
+      WF_DOCK_TIMEOUT_MS: ${WF_DOCK_TIMEOUT_MS:-30000}
+      WF_DOCK_NAME: ${WF_DOCK_NAME:-}
     volumes:
       # 첨부는 컨테이너 밖에 남아야 한다. 백업 대상이기도 하다 (CLAUDE.md 8.3절)
       - attachments:/data/attachments
@@ -179,6 +184,24 @@ services:
       - ./certs:/certs
     restart: "no"
 
+  # **대화 모듈의 자리 — 고를 때만 뜬다** (P25_설계서_Dock D, FR-2810). `.env`에 `COMPOSE_PROFILES=dock`이 없으면 이 칸은 없는 것과 같다. 이미지는 이 저장소가
+  # 만들지 않는다 — 따로 들여와 `docker load`한 것만 쓰고 받으러 나가지 않는다(`pull_policy: never`). **우리 코드만큼 믿는 이미지만 둔다** — 그 화면은 위키와
+  # 같은 출처에서 돈다. 붙이는 법은 설치및실행가이드 "대화 모듈 붙이기".
+  # **밖으로 포트를 열지 않는다**(`ports`를 더하지 않는다) — 비밀 글만 알면 누구로든 물을 수 있는 서버다. 살핌은 이미지의 것을 쓰고, 앱이 따로 본다
+  dock:
+    image: ${WF_DOCK_IMAGE:-workfluence-dock:latest}
+    pull_policy: never
+    profiles: ["dock"]
+    container_name: ${COMPOSE_PROJECT_NAME:-workfluence}-dock
+    logging: *logging
+    # 모듈의 설정 — 이름은 모듈마다 달라 파일 하나로 통째로 준다. 비밀 글(WF_DOCK_SECRET과 같은 값)도 여기 있다 — 커밋하지 않는다
+    env_file:
+      - path: ./dock.env
+        required: false
+    volumes:
+      # 대화 내용은 모듈의 자료 폴더에만 있다(규격 8절). 우리 백업에는 들지 않는다 — 운영가이드 4.4절
+      - dock_data:${WF_DOCK_DATA_DIR:-/data}
+
   nginx:
     image: nginx:1.27-alpine
     container_name: ${COMPOSE_PROJECT_NAME:-workfluence}-nginx
@@ -208,3 +231,4 @@ services:
 volumes:
   postgres_data:
   attachments:
+  dock_data:

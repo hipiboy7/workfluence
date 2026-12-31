@@ -1,5 +1,6 @@
 import { BrowserRouter, Route, Routes } from 'react-router';
 import { AuthProvider, RequireAuth, useAuth } from './auth';
+import { DockProvider } from './dock';
 import { AppLayout } from './layout/AppLayout';
 import { AuthLayout } from './layout/AuthLayout';
 import { NotFoundPage } from './components/RequireUuidParam';
@@ -12,7 +13,8 @@ import { PageEditorPage } from './pages/PageEditorPage';
 import { PageHistoryPage } from './pages/PageHistoryPage';
 import { PageViewPage } from './pages/PageViewPage';
 import { LabelPage } from './pages/LabelPage';
-import { LlmPage } from './pages/LlmPage';
+import { DockPage } from './pages/DockPage';
+import { LlmBasicPage } from './pages/LlmBasicPage';
 import { LlmPromptsPage } from './pages/LlmPromptsPage';
 import { ApiTokensPage } from './pages/ApiTokensPage';
 import { NotificationsPage } from './pages/NotificationsPage';
@@ -56,43 +58,48 @@ export function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <Routes>
-          <Route element={<AuthLayout />}>
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/signup" element={<SignupPage />} />
-            <Route path="/find-account" element={<FindAccountPage />} />
-            <Route path="/find-account/root" element={<RootIdHelpPage />} />
-            <Route path="/find-account/email" element={<EmailHelpPage />} />
-            <Route path="/reset-password" element={<ResetPasswordPage />} />
-          </Route>
-          <Route path="/change-password" element={<RequireAuth><ChangePasswordRoute /></RequireAuth>} />
-          <Route element={<RequireAuth><AppLayout /></RequireAuth>}>
-            {/* Phase 2가 홈을 스페이스 목록으로 바꿨다 */}
-            <Route path="/" element={<SpacesPage />} />
-            <Route path="/admin/users" element={<AdminUsersPage />} />
-            <Route path="/admin/audit" element={<AdminAuditPage />} />
-            <Route path="/admin/spaces" element={<AdminSpacesPage />} />
-            <Route path="/admin/policy" element={<AdminPolicyPage />} />
-            <Route path="/admin/llm" element={<AdminLlmPage />} />
-            <Route path="/search" element={<SearchPage />} />
-            <Route path="/notifications" element={<NotificationsPage />} />
-            <Route path="/account/tokens" element={<ApiTokensPage />} />
-            <Route path="/trash" element={<TrashPage />} />
-            <Route path="/labels/:name" element={<LabelPage />} />
-            {/* Phase 10 — 사내 LLM 질문 (P10_설계서_Llm G절). `/llm/prompts`는 고정 경로라 `/llm/:id`보다 먼저 맞는다 */}
-            <Route path="/llm" element={<RequireUuidParam><LlmPage /></RequireUuidParam>} />
-            <Route path="/llm/prompts" element={<LlmPromptsPage />} />
-            <Route path="/llm/:id" element={<RequireUuidParam><LlmPage /></RequireUuidParam>} />
-            {/* Phase 21 — 채팅 (P21_설계서_Chat G절) */}
-            <Route path="/chat" element={<ChatPage />} />
-            <Route path="/chat/:id" element={<RequireUuidParam><ChatPage /></RequireUuidParam>} />
-            <Route path="/spaces/:id" element={<RequireUuidParam><SpacePage /></RequireUuidParam>} />
-            <Route path="/pages/:id" element={<RequireUuidParam><PageViewPage /></RequireUuidParam>} />
-            <Route path="/pages/:id/edit" element={<RequireUuidParam><PageEditorPage /></RequireUuidParam>} />
-            <Route path="/pages/:id/history" element={<RequireUuidParam><PageHistoryPage /></RequireUuidParam>} />
-            <Route path="*" element={<NotFoundPage />} />
-          </Route>
-        </Routes>
+        <DockProvider>
+          <Routes>
+            <Route element={<AuthLayout />}>
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/signup" element={<SignupPage />} />
+              <Route path="/find-account" element={<FindAccountPage />} />
+              <Route path="/find-account/root" element={<RootIdHelpPage />} />
+              <Route path="/find-account/email" element={<EmailHelpPage />} />
+              <Route path="/reset-password" element={<ResetPasswordPage />} />
+            </Route>
+            <Route path="/change-password" element={<RequireAuth><ChangePasswordRoute /></RequireAuth>} />
+            <Route element={<RequireAuth><AppLayout /></RequireAuth>}>
+              {/* Phase 2가 홈을 스페이스 목록으로 바꿨다 */}
+              <Route path="/" element={<SpacesPage />} />
+              <Route path="/admin/users" element={<AdminUsersPage />} />
+              <Route path="/admin/audit" element={<AdminAuditPage />} />
+              <Route path="/admin/spaces" element={<AdminSpacesPage />} />
+              <Route path="/admin/policy" element={<AdminPolicyPage />} />
+              <Route path="/admin/llm" element={<AdminLlmPage />} />
+              <Route path="/search" element={<SearchPage />} />
+              <Route path="/notifications" element={<NotificationsPage />} />
+              <Route path="/account/tokens" element={<ApiTokensPage />} />
+              <Route path="/trash" element={<TrashPage />} />
+              <Route path="/labels/:name" element={<LabelPage />} />
+              {/* Phase 10 — 사내 LLM 질문 (P10_설계서_Llm G절). `/llm/prompts`·`/llm/basic`은 고정 경로라 `/llm/:id`보다 먼저 맞는다.
+                  Phase 25 — 도킹이 켜져 있으면 같은 주소에 모듈의 칸이 뜬다. 꺼져 있으면 `DockPage`가 `LlmPage`를 그대로 그린다 (P25_설계서_Dock C.4) */}
+              <Route path="/llm" element={<RequireUuidParam><DockPage /></RequireUuidParam>} />
+              <Route path="/llm/basic" element={<RequireUuidParam><LlmBasicPage /></RequireUuidParam>} />
+              <Route path="/llm/basic/:id" element={<RequireUuidParam><LlmBasicPage /></RequireUuidParam>} />
+              <Route path="/llm/prompts" element={<LlmPromptsPage />} />
+              <Route path="/llm/:id" element={<RequireUuidParam><DockPage /></RequireUuidParam>} />
+              {/* Phase 21 — 채팅 (P21_설계서_Chat G절) */}
+              <Route path="/chat" element={<ChatPage />} />
+              <Route path="/chat/:id" element={<RequireUuidParam><ChatPage /></RequireUuidParam>} />
+              <Route path="/spaces/:id" element={<RequireUuidParam><SpacePage /></RequireUuidParam>} />
+              <Route path="/pages/:id" element={<RequireUuidParam><PageViewPage /></RequireUuidParam>} />
+              <Route path="/pages/:id/edit" element={<RequireUuidParam><PageEditorPage /></RequireUuidParam>} />
+              <Route path="/pages/:id/history" element={<RequireUuidParam><PageHistoryPage /></RequireUuidParam>} />
+              <Route path="*" element={<NotFoundPage />} />
+            </Route>
+          </Routes>
+        </DockProvider>
       </AuthProvider>
     </BrowserRouter>
   );
