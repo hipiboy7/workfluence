@@ -7,6 +7,7 @@ import { ChatInvite } from '../components/ChatInvite';
 import { ChatNewRoom } from '../components/ChatNewRoom';
 import { useConfirm } from '../components/ConfirmDialog';
 import { ChatSideNav } from '../components/ChatSideNav';
+import { SendIcon } from '../components/icons';
 import { ChatSendError, createChatLink, type ChatLinkState, type ChatSocketLike } from '../components/chatLink';
 import { addressOf, addressTo, applyMessageToRooms, lastSeqOf, memberTones, mentionCandidates, mergeMessages, roomTitle, senderName } from '../components/chatState';
 import { EmptyState, Notice, Page, PageHeader, useDocumentTitle } from '../components/ui';
@@ -350,6 +351,7 @@ export function ChatPage() {
               submit();
             }}
           >
+            <div className="compose-box">
             {candidates && (
               <ul className="chat-mention" id="chat-mention" role="listbox" aria-label="받는 사람">
                 {candidates.map((m, i) => (
@@ -382,7 +384,8 @@ export function ChatPage() {
                 ref={draftRef}
                 rows={2}
                 value={draft}
-                placeholder="메시지를 쓴다 (Enter 보내기 · Shift+Enter 줄바꿈 · 맨 앞에 @를 치면 받는 사람을 고른다)"
+                placeholder="메시지를 쓴다"
+                aria-describedby="chat-draft-help"
                 aria-controls={candidates ? 'chat-mention' : undefined}
                 aria-autocomplete="list"
                 aria-activedescendant={candidates ? `chat-mention-${candidates[pick % candidates.length]!.userId}` : undefined}
@@ -414,9 +417,18 @@ export function ChatPage() {
               }}
               />
             </div>
-            <button type="submit" disabled={!live || !draft.trim()}>
-              보내기
-            </button>
+            <div className="compose-row">
+              <span className="compose-end">
+                <button type="submit" className="send" disabled={!live || !draft.trim()} title="보내기 (Enter)">
+                  <SendIcon />
+                  <span className="sr-only">보내기</span>
+                </button>
+              </span>
+            </div>
+            </div>
+            <p id="chat-draft-help" className="compose-help">
+              Enter 보내기 · Shift+Enter 줄바꿈 · 맨 앞에 @를 치면 받는 사람을 고른다
+            </p>
           </form>
         </section>
       )}

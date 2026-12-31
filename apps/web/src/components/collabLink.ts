@@ -1,6 +1,7 @@
 import { COLLAB_CLOSE_REFUSED, COLLAB_CLOSE_TOO_LARGE, COLLAB_MSG, type CollabStatus } from '@workfluence/shared';
 import { type Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness';
 import * as Y from 'yjs';
+import { TONES } from './tones';
 
 /**
  * 실시간 편집의 **연결 하나** — 소켓·문서·사람 표시를 잇는다 (P6_설계서_Collab F절, P9_설계서_Gate D.5·D.9·G절).
@@ -34,26 +35,13 @@ const SOCKET_OPEN = 1;
 
 /**
  * 사람마다 다른 색. 이름의 글자 코드로 정해 **같은 사람은 늘 같은 색**이 되게 한다.
- * **캐럿이 받는 `#rrggbb`로 만든다** — TipTap `CollaborationCaret`은 이 밖의 색을 투명으로 바꿔 그린다. 전에는 `hsl(…)`을 만들어
+ * 색은 채팅과 같은 사람별 색 열 개다(P24 FR-2708). **캐럿이 받는 `#rrggbb`로 준다** — TipTap `CollaborationCaret`은 이 밖의 색을 투명으로 바꿔 그린다. 전에는 `hsl(…)`을 만들어
  * Phase 6부터 동료의 캐럿이 보이지 않았다 (P9 두 번째 자체 점검 5). 서버도 이 모양만 퍼뜨린다(`presence.ts`)
  */
 export function colorFor(name: string): string {
   let h = 0;
-  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360;
-  return hslToHex(h, 0.7, 0.45);
-}
-
-/** HSL(색상 0~360, 채도·명도 0~1) → `#rrggbb` */
-function hslToHex(h: number, s: number, l: number): string {
-  const a = s * Math.min(l, 1 - l);
-  const channel = (n: number): string => {
-    const k = (n + h / 30) % 12;
-    const v = l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
-    return Math.round(v * 255)
-      .toString(16)
-      .padStart(2, '0');
-  };
-  return `#${channel(0)}${channel(8)}${channel(4)}`;
+  for (const ch of name) h = (h * 31 + ch.codePointAt(0)!) % 9973;
+  return TONES[h % TONES.length]!;
 }
 
 type AwarenessChange = { added: number[]; updated: number[]; removed: number[] };

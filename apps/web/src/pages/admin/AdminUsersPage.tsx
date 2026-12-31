@@ -318,6 +318,7 @@ export function AdminUsersPage() {
                                 <label key={a} className="grant-item">
                                   <input
                                     type="checkbox"
+                                    className="switch"
                                     aria-label={`${u.username} ${GRANT_LABELS[a]}`}
                                     checked={u.grants.includes(a)}
                                     disabled={!allowed || grantPending.has(u.id)}

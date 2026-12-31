@@ -88,7 +88,7 @@ type NoticeKind = 'error' | 'success' | 'warning' | 'info';
 const NOTICE_ROLE: Record<NoticeKind, 'alert' | 'status' | 'note'> = { error: 'alert', success: 'status', warning: 'note', info: 'status' };
 
 /**
- * 알림띠 (J.5.7) — 조치한 폼·구획 **바로 위**에 둔다. 앞머리의 기호와 낱말("× 오류" 등)은 CSS가 붙여 글에 들어가지 않는다 —
+ * 알림띠 (J.5.7) — 조치한 폼·구획 **바로 위**에 둔다. 앞머리의 기호(화면 낭독기에는 "오류" 등의 낱말)는 CSS가 붙여 글에 들어가지 않는다 —
  * 알림 문장을 그대로 보는 시험이 그대로 통한다. 역할은 기본이 뜻을 따르고(`role`로 바꾼다), `role={null}`이면 두지 않는다
  */
 export function Notice({ kind, children, role, id }: { kind: NoticeKind; children: ReactNode; role?: 'alert' | 'status' | 'note' | null; id?: string }) {
@@ -307,6 +307,18 @@ export function EmptyState({ title, description, action }: { title: ReactNode; d
 /** 불러오는 동안 — 같은 자리에 한 줄 */
 export function Loading({ children = '불러오는 중…' }: { children?: ReactNode }) {
   return <p className="loading">{children}</p>;
+}
+
+/** 잠깐 뜨는 알림(`.copy-toast`)이 화면에 머무는 시간 */
+const TOAST_MS = 4000;
+
+/** 잠깐 뜨는 알림을 저절로 내린다 (P24 FR-2705) — 떠 있는 자리라 두면 그 밑을 가린다. 지울 것이 없는 알림(복사했다)에만 쓴다 */
+export function useFade(text: string | null, set: (v: null) => void) {
+  useEffect(() => {
+    if (text === null) return;
+    const t = setTimeout(() => set(null), TOAST_MS);
+    return () => clearTimeout(t);
+  }, [text, set]);
 }
 
 /** 상태 배지 (J.5.8) — 기호는 CSS가 붙인다. ok 활성·연결됨 · wait 승인 대기 · bad 잠김·정지 · paused 중지됨 · neutral 종류·역할 */

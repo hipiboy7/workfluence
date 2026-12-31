@@ -12,7 +12,7 @@ import { Labels } from '../components/Labels';
 import { MovePage } from '../components/MovePage';
 import { Editor } from '../components/Editor';
 import { CopyIcon, DownloadIcon, MoreIcon, PlusIcon, WideIcon } from '../components/icons';
-import { Breadcrumbs, Loading, Notice, Page, PageHeader, useDocumentTitle, useReadWide, type Crumb } from '../components/ui';
+import { Breadcrumbs, Loading, Notice, Page, PageHeader, useDocumentTitle, useFade, useReadWide, type Crumb } from '../components/ui';
 import { SideSlot } from '../layout/AppLayout';
 import { SpaceSideNav, announceTreeChanged } from '../layout/SpaceSideNav';
 
@@ -59,6 +59,7 @@ export function PageViewPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
+  useFade(copyStatus, setCopyStatus);
   const [moving, setMoving] = useState(false);
   const [activeToc, setActiveToc] = useState(0);
   const [wide, toggleWide] = useReadWide();
@@ -361,7 +362,7 @@ export function PageViewPage() {
 
           {actionError && <Notice kind="error">{actionError}</Notice>}
           {copyStatus && (
-            <p className="muted small copy-toast" role="status">
+            <p className="copy-toast" role="status">
               {copyStatus}
             </p>
           )}
