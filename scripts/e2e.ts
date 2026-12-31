@@ -5,6 +5,11 @@
  * 메일 서버(`E2E_MAIL_PORT`, 기본 3199)를 띄우고 받은 링크를 쓴다: `WF_MAIL_ENABLED=true` · `WF_MAIL_MOCK=false` ·
  * `WF_MAIL_API_URL=http://127.0.0.1:3199/api/v1/email/send` · `WF_PUBLIC_URL`(그 api의 주소). 아니면 그 파일의 첫 단정이 까닭을 말하며 실패한다
  *
+ * **도킹(Phase 25 — `e2e/dock.spec.ts`)만 따로 돈다.** 도킹을 켜면 'LLM 질문' 자리가 바뀌어 `e2e/llm.spec.ts`와 한 api에서 함께 돌 수 없다. 그 파일은
+ * `E2E_DOCK_PORT`가 없으면 까닭을 말하며 건너뛰고, 있으면 그 포트에 가짜 모듈을 띄운다. 돌릴 때는 api를 `WF_DOCK_URL=http://127.0.0.1:<그 포트>` ·
+ * `WF_DOCK_SECRET=e2e-dock-secret-0123456789abcdef0123`(다르게 했으면 `E2E_DOCK_SECRET`으로 알린다)으로 띄우고 `E2E_DOCK_PORT=<그 포트>`를 두고 이 파일만
+ * 고른다: `pnpm test:e2e dock.spec.ts`
+ *
  * **`.env`를 여기서 읽어 넘긴다.** fixtures가 `WF_DATABASE_URL`로 계정을 직접 만드는데,
  * 셸에 내보내지 않으면 "WF_DATABASE_URL이 없다"로 죽는다. 문서에 적힌 명령이 적힌 그대로
  * 동작해야 한다는 규칙(CLAUDE.md 4.1절)에 따라 스크립트가 챙긴다 (P3 자체 점검 #3).
