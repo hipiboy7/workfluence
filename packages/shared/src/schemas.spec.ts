@@ -173,7 +173,11 @@ describe('페이지·검색 DTO', () => {
     expect(pageRestrictionDto.safeParse({ level: 'view', people: [{ userId: uuid, canEdit: true }, { userId: uuid.toUpperCase(), canEdit: false }] }).success).toBe(false);
     const many = (n: number) => Array.from({ length: n }, (_, i) => ({ userId: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, canEdit: true }));
     expect(pageRestrictionDto.safeParse({ level: 'edit', people: many(100) }).success).toBe(true);
-    expect(pageRestrictionDto.safeParse({ level: 'edit', people: many(101) }).success).toBe(false);
+    const over = pageRestrictionDto.safeParse({ level: 'edit', people: many(101) });
+    expect(over.error?.issues[0]?.message).toBe('제한 목록은 거는 사람까지 100명이다');
+    // 화면이 본 제한 — 없어도 되고, 있으면 단계와 목록이 모두 있어야 한다
+    expect(pageRestrictionDto.parse({ level: 'none', expected: { level: 'view', people: many(1) } }).expected).toEqual({ level: 'view', people: many(1) });
+    expect(pageRestrictionDto.safeParse({ level: 'none', expected: { level: 'view' } }).success).toBe(false);
   });
 
   it('movePageDto / searchQueryDto', () => {

@@ -121,6 +121,24 @@ beforeEach(async () => {
 });
 
 describe('GET·PUT /api/pages/:id/restriction (FR-2600)', () => {
+  it('**화면이 본 제한과 다르면 409다** — 옛 화면의 저장이 그 사이 남이 건 보기 제한을 풀지 않는다', async () => {
+    const seen = { level: 'none', people: [] };
+    await put(pageId, { level: 'view', people: [{ userId: editor.id, canEdit: true }], expected: seen }, mate);
+    const late = await settle(put(pageId, { level: 'edit', people: [], expected: seen }, editor));
+    expect(late).toBeInstanceOf(ConflictException);
+    expect((late as Error).message).toBe('그 사이 이 페이지의 제한이 바뀌었다 — 창을 닫고 다시 연다');
+    expect(await levelOf()).toBe('view');
+    expect(await lines()).toEqual({ [mate.id]: true, [editor.id]: true });
+    expect(await audits('page.restrict')).toHaveLength(1);
+
+    // 사람만 달라져도 막는다. 줄의 순서는 보지 않고, 지금 것을 보고 저장하면 된다
+    const one = { level: 'view', people: [{ userId: mate.id, canEdit: true }] };
+    expect(await settle(put(pageId, { level: 'none', expected: one }, editor))).toBeInstanceOf(ConflictException);
+    const now = { level: 'view', people: [{ userId: editor.id, canEdit: true }, { userId: mate.id, canEdit: true }] };
+    await put(pageId, { level: 'none', expected: now }, editor);
+    expect(await levelOf()).toBe('none');
+  });
+
   it('**걸고, 바꾸고, 푼다** — 거는 Crew는 서버가 고칠 사람으로 넣는다', async () => {
     const a = await put(pageId, { level: 'view', people: [{ userId: viewer.id, canEdit: false }] }, editor);
     expect(a).toEqual({

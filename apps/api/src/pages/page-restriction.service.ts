@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Inject, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable } from '@nestjs/common';
 import {
   PAGE_RESTRICTION_PEOPLE_MAX,
   restrictionToStore,
@@ -67,6 +67,8 @@ export class PageRestrictionService {
 
     const from = await readRestriction(tx, page);
     if (sameRestriction(from, to)) return null;
+    // 화면이 본 것과 다르면 쓰지 않는다 — 옛 화면의 저장이 그 사이 남이 건 보기 제한을 말없이 푼다 (D.2, 병합 전 검토)
+    if (dto.expected && !sameRestriction(from, dto.expected)) throw new ConflictException('그 사이 이 페이지의 제한이 바뀌었다 — 창을 닫고 다시 연다');
     await writeRestriction(tx, id, to, principal.id);
     return { from, to };
   }

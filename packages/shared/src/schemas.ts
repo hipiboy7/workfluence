@@ -254,16 +254,18 @@ export type MovePageDto = z.infer<typeof movePageDto>;
 
 /**
  * 페이지 제한을 걸고 바꾸고 푼다 (P23_설계서_Restrict D.2). `none`이면 목록을 보지 않고, `edit`이면 `canEdit`과 무관하게 모두 고칠 사람이다
- * (`restrictionToStore`). 같은 사람을 두 번 적으면 어느 줄이 뜻인지 모르므로 받지 않는다
+ * (`restrictionToStore`). 같은 사람을 두 번 적으면 어느 줄이 뜻인지 모르므로 받지 않는다. **`expected`는 화면이 본 제한**이다 — 그 사이 남이 바꿨으면
+ * 409다(위임의 `expected`와 같다). 옛 화면의 저장이 남이 건 보기 제한을 말없이 풀지 않는다
  */
+const restrictionPeople = z
+  .array(z.object({ userId: idSchema, canEdit: z.boolean() }).strict())
+  .max(PAGE_RESTRICTION_PEOPLE_MAX, `제한 목록은 거는 사람까지 ${PAGE_RESTRICTION_PEOPLE_MAX}명이다`)
+  .refine((a) => new Set(a.map((p) => p.userId)).size === a.length, '같은 사람을 두 번 적었다');
 export const pageRestrictionDto = z
   .object({
     level: z.enum(PAGE_RESTRICTIONS),
-    people: z
-      .array(z.object({ userId: idSchema, canEdit: z.boolean() }).strict())
-      .max(PAGE_RESTRICTION_PEOPLE_MAX)
-      .refine((a) => new Set(a.map((p) => p.userId)).size === a.length, '같은 사람을 두 번 적었다')
-      .default([]),
+    people: restrictionPeople.default([]),
+    expected: z.object({ level: z.enum(PAGE_RESTRICTIONS), people: restrictionPeople }).strict().optional(),
   })
   .strict();
 export type PageRestrictionDto = z.infer<typeof pageRestrictionDto>;
