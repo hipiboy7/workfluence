@@ -1,12 +1,24 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { DOCUMENT_SCHEMA_VERSION, PAGE_RESTRICTION_PEOPLE_MAX, pageRestrictionDto, type DocNode } from '@workfluence/shared';
+import { DOCUMENT_SCHEMA_VERSION, PAGE_RESTRICTION_PEOPLE_MAX, PAGE_TREE_MAX_DEPTH, pageRestrictionDto, type AppEnv, type DocNode } from '@workfluence/shared';
 import { asc, eq } from 'drizzle-orm';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AttachmentsService } from '../attachments/attachments.service';
+import { AttachmentUseCases } from '../attachments/attachments.usecases';
+import { LocalDiskStorage } from '../attachments/storage/local.storage';
+import { PassThroughScanner } from '../attachments/storage/storage.provider';
 import { AuditService } from '../audit/audit.service';
 import type { SessionUser } from '../auth/auth.guard';
+import { CommentsService } from '../comments/comments.service';
+import { CommentUseCases } from '../comments/comments.usecases';
 import { RevocationBus } from '../common/revocation.bus';
 import type { Db } from '../db/db.module';
-import { auditEvents, pageRestrictions, pages, spaceMembers, users } from '../db/schema';
+import { attachments, auditEvents, comments, pageLabels, pageRestrictions, pages, spaceMembers, users } from '../db/schema';
+import { LabelsService } from '../labels/labels.service';
+import { LabelUseCases } from '../labels/labels.usecases';
+import { SettingsService } from '../settings/settings.service';
 import { SpacesService } from '../spaces/spaces.service';
 import { SpaceUseCases } from '../spaces/spaces.usecases';
 import { closeTestDb, openTestDb, resetTables, waitForLockWaiters, type TestDb } from '../test/db';
@@ -30,6 +42,11 @@ let svc: PageRestrictionService;
 let ctrl: PageRestrictionController;
 let pagesSvc: PagesService;
 let pageUc: PageUseCases;
+let storageRoot: string;
+let storage: LocalDiskStorage;
+let attUc: AttachmentUseCases;
+let labelUc: LabelUseCases;
+let commentUc: CommentUseCases;
 const rechecked = vi.fn();
 
 let owner: SessionUser;
@@ -77,8 +94,17 @@ beforeAll(async () => {
   ctrl = new PageRestrictionController(svc, new PageRestrictionUseCases(svc, access, audit, bus, db));
   pagesSvc = new PagesService(db, spaces, access, testNotifications(db));
   pageUc = new PageUseCases(pagesSvc, audit, {} as never, { notify: vi.fn() } as never, access, db, NO_IMAGES, bus);
+  storageRoot = await mkdtemp(join(tmpdir(), 'wf-page-restriction-'));
+  const env = { WF_STORAGE_PATH: storageRoot, WF_UPLOAD_MAX_MB: 20 } as unknown as AppEnv;
+  storage = new LocalDiskStorage(env);
+  attUc = new AttachmentUseCases(new AttachmentsService(db, storage, new PassThroughScanner(), env, access, new SettingsService(db, env)), audit, db);
+  labelUc = new LabelUseCases(new LabelsService(db, access), audit, db);
+  commentUc = new CommentUseCases(new CommentsService(db, access, testNotifications(db)), audit, { notify: async () => undefined } as never, db);
 });
-afterAll(closeTestDb);
+afterAll(async () => {
+  await closeTestDb();
+  await rm(storageRoot, { recursive: true, force: true });
+});
 beforeEach(async () => {
   await resetTables(db);
   rechecked.mockReset();
@@ -266,6 +292,81 @@ describe('저장은 잠근 뒤 다시 판정한다 (D.2)', () => {
   });
 });
 
+describe('라벨·첨부·댓글도 페이지 행을 잠근 뒤 다시 판정하고 쓴다 (D.2)', () => {
+  const bytes = Buffer.from('%PDF-1.4 내용');
+  const pdf = { originalname: 'a.pdf', mimetype: 'application/pdf', size: bytes.length, buffer: bytes };
+  let labelId: string;
+  let attId: string;
+  let commentId: string;
+  /** 달린 것 전부 — 막혔으면 앞뒤가 같다 */
+  const attached = async () => [await db.select().from(pageLabels), await db.select().from(attachments), await db.select().from(comments)];
+  beforeEach(async () => {
+    labelId = (await labelUc.attach(pageId, '있던 것', editor, META)).id;
+    attId = (await attUc.upload(pageId, pdf, editor, META)).id;
+    commentId = (await commentUc.create(pageId, { body: doc('있던 것') }, editor, META)).id;
+  });
+  const NO_PAGE = '페이지를 찾을 수 없다';
+  const NO_ATTACHMENT = '첨부를 찾을 수 없다';
+  const NO_COMMENT = '댓글을 찾을 수 없다';
+  const acts: [string, 'edit' | 'view', () => Promise<unknown>, { status: number; message: string }][] = [
+    ['라벨 붙이기', 'edit', () => labelUc.attach(pageId, '새 것', editor, META), { status: 403, message: EDIT_RESTRICTED }],
+    ['라벨 떼기', 'edit', () => labelUc.detach(pageId, labelId, editor, META), { status: 403, message: EDIT_RESTRICTED }],
+    ['첨부 올리기', 'edit', () => attUc.upload(pageId, pdf, editor, META), { status: 403, message: EDIT_RESTRICTED }],
+    ['첨부 지우기', 'edit', () => attUc.remove(attId, editor, META), { status: 403, message: EDIT_RESTRICTED }],
+    ['라벨 붙이기', 'view', () => labelUc.attach(pageId, '새 것', editor, META), { status: 404, message: NO_PAGE }],
+    ['첨부 지우기', 'view', () => attUc.remove(attId, editor, META), { status: 404, message: NO_ATTACHMENT }],
+    ['댓글 달기', 'view', () => commentUc.create(pageId, { body: doc('새 것') }, editor, META), { status: 404, message: NO_PAGE }],
+    ['댓글 고치기', 'view', () => commentUc.update(commentId, { body: doc('고친 것') }, editor, META), { status: 404, message: NO_COMMENT }],
+    ['댓글 지우기', 'view', () => commentUc.remove(commentId, editor, META), { status: 404, message: NO_COMMENT }],
+  ];
+  for (const [name, level, act, refused] of acts) {
+    it(`**${level === 'edit' ? '편집' : '보기'} 제한이 커밋되기 전에 온 ${name}은 기다렸다가 막힌다**`, { timeout: 30_000 }, async () => {
+      const before = await attached();
+      const setting = await hold((tx) => svc.set(pageId, pageRestrictionDto.parse({ level }), owner, tx));
+      const acting = settle(act());
+      await waitForLockWaiters(1).finally(setting.release);
+      expect(await acting).toMatchObject(refused);
+      expect(await attached()).toEqual(before);
+    });
+  }
+
+  it('**막힌 올리기가 같은 내용의 남의 첨부를 깨지 않는다** — 파일은 내용 해시로 한 벌이라 지우지 않는다', { timeout: 30_000 }, async () => {
+    const setting = await hold((tx) => svc.set(pageId, pageRestrictionDto.parse({ level: 'edit' }), owner, tx));
+    const acting = settle(attUc.upload(pageId, pdf, editor, META));
+    await waitForLockWaiters(1).finally(setting.release);
+    expect(await acting).toMatchObject({ status: 403 });
+    expect((await attUc.download(attId, editor, META)).data).toEqual(bytes);
+  });
+
+  it('편집 제한이 걸려도 댓글은 기다렸다가 달린다 (쟁점 5)', { timeout: 30_000 }, async () => {
+    const setting = await hold((tx) => svc.set(pageId, pageRestrictionDto.parse({ level: 'edit' }), owner, tx));
+    const acting = settle(commentUc.create(pageId, { body: doc('새 것') }, editor, META));
+    await waitForLockWaiters(1).finally(setting.release);
+    expect(await acting).toBe('ok');
+  });
+
+  it('**걸기·옮기기·Crew 변경·저장과 뒤섞여도 서로 물리지 않는다** — 트리 → 공간 행 → 페이지 행의 순서다', { timeout: 60_000 }, async () => {
+    const other = await barePage(db, spaceId, owner, '다른 글');
+    const failed: unknown[] = [];
+    const rounds = async (work: (i: number) => Promise<unknown>) => {
+      for (let i = 0; i < 15; i++) {
+        const r = await settle(work(i));
+        // 판정에 막힌 것(4xx)은 괜찮다 — 교착(40P01)이나 그 밖의 오류가 없어야 한다
+        if (r !== 'ok' && !('status' in r)) failed.push(r);
+      }
+    };
+    await Promise.all([
+      rounds((i) => put(pageId, { level: i % 2 ? 'edit' : 'none', people: [] }, owner)),
+      rounds((i) => pageUc.move(pageId, { parentId: i % 2 ? other : null, position: 0 }, owner, META)),
+      rounds((i) => (i % 2 ? spaces.addMember(spaceId, { username: 'mate', role: 'editor' }, owner) : spaceUc.removeMember(spaceId, mate.id, owner, META))),
+      rounds((i) => labelUc.attach(i % 2 ? pageId : other, '같은 라벨', editor, META)),
+      rounds((i) => commentUc.create(pageId, { body: doc(`@editor ${i}`) }, mate, META)),
+      rounds(() => attUc.upload(pageId, pdf, editor, META)),
+    ]);
+    expect(failed).toEqual([]);
+  });
+});
+
 describe('옮기기와 지우기', () => {
   it('**물려받는 보기 제한이 바뀌면 감사에 앞뒤가 남고 편집 연결을 다시 본다** — 바뀌지 않으면 둘 다 없다 (FR-2605·2608, D.4-5)', async () => {
     const secret = await barePage(db, spaceId, owner, '인사');
@@ -305,6 +406,21 @@ describe('옮기기와 지우기', () => {
     await expect(pageUc.remove(pageId, owner, META)).rejects.toMatchObject({ message: expect.stringContaining('하위 페이지가 있는 페이지는') });
     await barePage(db, spaceId, owner, '보이는 하위', pageId);
     await expect(pageUc.remove(pageId, editor, META)).rejects.toMatchObject({ message: expect.stringContaining('하위 페이지가 있는 페이지는') });
+  });
+
+  it('**가려진 하위 때문에 깊이를 넘으면 옮기기가 그 까닭을 말한다** — 보이는 하위만으로도 넘으면 예전 말 그대로다 (D.4-4)', async () => {
+    // 자리: 새 부모까지 MAX-2단 — 옮기는 것과 하위 하나까지는 들어간다
+    let parent: string | null = null;
+    for (let i = 0; i < PAGE_TREE_MAX_DEPTH - 2; i++) parent = await barePage(db, spaceId, owner, `깊이 ${i + 1}`, parent);
+    const child = await barePage(db, spaceId, owner, '보이는 하위', pageId);
+    const secret = await barePage(db, spaceId, owner, '비밀', child);
+    await restrict(db, secret, 'view', owner, { edit: [owner] });
+    const go = (who: SessionUser) => pageUc.move(pageId, { parentId: parent, position: 0 }, who, META);
+    const plain = `페이지 트리 깊이는 ${PAGE_TREE_MAX_DEPTH}를 넘을 수 없다`;
+    await expect(go(editor)).rejects.toMatchObject({ status: 400, message: `볼 수 없는 하위 페이지 때문에 ${plain} — 공간의 주인에게 묻는다` });
+    await expect(go(owner)).rejects.toMatchObject({ status: 400, message: plain });
+    await barePage(db, spaceId, owner, '보이는 손자', child);
+    await expect(go(editor)).rejects.toMatchObject({ status: 400, message: plain });
   });
 
   it('편집 제한된 페이지 아래에 새 페이지를 만들 수 있다 — 그 페이지의 본문은 바뀌지 않는다 (A.1-7)', async () => {

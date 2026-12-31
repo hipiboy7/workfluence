@@ -105,12 +105,17 @@ export class TrashService {
       // 맨 뒤 + 간격 — 새 페이지와 같다 (P14 D.1)
       position = maxPos + PAGE_POSITION_GAP;
     }
-    const carriedFrom = movedToRoot ? inheritedFrom(chain).map((s) => s.id) : [];
-    if (carriedFrom.length) {
-      const lists = await readRestrictionPeople(tx, carriedFrom);
+    const inherited = movedToRoot ? inheritedFrom(chain).map((s) => s.id) : [];
+    let carriedFrom: string[] = [];
+    if (inherited.length) {
+      const lists = await readRestrictionPeople(tx, inherited);
       const self = await readRestriction(tx, row);
-      const next = carryRestriction(self, carriedFrom.map((p) => lists.get(p)!.map((x) => x.userId)));
-      if (!sameRestriction(self, next)) await writeRestriction(tx, id, next, principal.id);
+      const next = carryRestriction(self, inherited.map((p) => lists.get(p)!.map((x) => x.userId)));
+      // 자기 제한이 이미 그만큼 좁으면 바뀌는 것이 없다 — 옮겨 적었다고 말하지 않는다
+      if (!sameRestriction(self, next)) {
+        await writeRestriction(tx, id, next, principal.id);
+        carriedFrom = inherited;
+      }
     }
     const [next] = await tx
       .update(pages)

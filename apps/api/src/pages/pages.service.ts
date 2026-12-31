@@ -503,24 +503,28 @@ export class PagesService {
       ancestors.push({ id: row.id, parentId: row.parentId, spaceId: row.spaceId });
       cursor = row.parentId;
     }
-    const subtreeHeight = selfId ? await this.subtreeHeight(tx, selfId) : 0;
-    const r = checkMove({ selfId, spaceId, ancestors, maxDepth: PAGE_TREE_MAX_DEPTH, subtreeHeight });
+    const check = async (seenBy?: Principal) =>
+      checkMove({ selfId, spaceId, ancestors, maxDepth: PAGE_TREE_MAX_DEPTH, subtreeHeight: selfId ? await this.subtreeHeight(tx, selfId, seenBy) : 0 });
+    const r = await check();
     if (r.ok) return;
     if (r.reason === 'cycle') throw new BadRequestException('페이지를 자기 자신이나 자손 아래로 옮길 수 없다');
     // **다른 스페이스의 페이지는 없는 것과 같게 답한다** (P14 병합 전 보안 검토 4) — 따로 답하면 아는 페이지 id가 살아 있는지를 알려 준다
     if (r.reason === 'cross-space') throw new NotFoundException('부모 페이지를 찾을 수 없다');
-    throw new BadRequestException(`페이지 트리 깊이는 ${PAGE_TREE_MAX_DEPTH}를 넘을 수 없다`);
+    const tooDeep = `페이지 트리 깊이는 ${PAGE_TREE_MAX_DEPTH}를 넘을 수 없다`;
+    // 화면에 보이는 하위로는 들어가는데 가려진 하위 때문에 넘으면 고장으로 보인다 — 지우기와 같이 까닭을 말한다 (P23 D.4-4)
+    if (selfId && (await check(principal)).ok) throw new BadRequestException(`볼 수 없는 하위 페이지 때문에 ${tooDeep} — 공간의 주인에게 묻는다`);
+    throw new BadRequestException(tooDeep);
   }
 
-  /** 이 페이지 아래로 가장 깊은 자손까지의 단수 (자손이 없으면 0) */
-  private async subtreeHeight(tx: Db, id: string): Promise<number> {
+  /** 이 페이지 아래로 가장 깊은 자손까지의 단수 (자손이 없으면 0). `seenBy`를 주면 그 사람에게 보이는 자손만 센다 */
+  private async subtreeHeight(tx: Db, id: string, seenBy?: Principal): Promise<number> {
     let level = [id];
     let h = 0;
     for (let i = 0; i < PAGE_TREE_MAX_DEPTH + 1 && level.length; i++) {
       const rows: { id: string }[] = await tx
         .select({ id: pages.id })
         .from(pages)
-        .where(and(isNull(pages.deletedAt), sql`${pages.parentId} in ${level}`));
+        .where(and(isNull(pages.deletedAt), sql`${pages.parentId} in ${level}`, seenBy && notHidden(seenBy, pages.id)));
       if (!rows.length) break;
       h += 1;
       level = rows.map((r) => r.id);

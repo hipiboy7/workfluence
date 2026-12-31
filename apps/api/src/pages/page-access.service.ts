@@ -85,6 +85,20 @@ export class PageAccessService {
     return ctx;
   }
 
+  /**
+   * **페이지 행을 잠그고 다시 판정한 뒤 쓴다** (P23 D.2) — 페이지에 달린 것(라벨·첨부·댓글)을 바꾸는 길이 쓴다. 제한을 거는 쪽도 이 행을 쓰므로 줄을
+   * 선다. 부르는 쪽은 잠그기 전에도 한 번 판정한다 — 권한 없는 사람은 줄에 서지 않는다.
+   *
+   * - 순서는 트리 → 공간 행 → **페이지 행**이다. 여기서 페이지 행만 잡고, `write`는 트리나 공간 행을 잠그지 않는다 — 물리지 않게
+   * - `FOR NO KEY UPDATE`이고 늘 트랜잭션 안이다 — 까닭은 `SpacesService`의 `manageMembers`와 같다
+   */
+  async locked<T>(pageId: string, tx: Db, judge: (t: Db) => Promise<PageContext>, write: (ctx: PageContext, t: Db) => Promise<T>): Promise<T> {
+    return tx.transaction(async (t) => {
+      await t.select({ id: pages.id }).from(pages).where(eq(pages.id, pageId)).for('no key update');
+      return write(await judge(t), t);
+    });
+  }
+
   /** 볼 수 없거나 지운 스페이스의 404를 `null`로 바꾼다 — 스페이스의 말로 답하면 그 페이지가 있다는 뜻이 된다 (보류 34) */
   private async space(spaceId: string, principal: Principal, tx: Db): Promise<SpaceContext | null> {
     try {

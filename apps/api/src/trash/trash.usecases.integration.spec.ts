@@ -87,6 +87,16 @@ describe('되살리기가 제한을 벗기지 않는다 (P23 D.4-1, FR-2610)', (
     expect(await state(leaf)).toEqual({ level: 'view', people: { [owner.id]: true, [a.id]: true, [b.id]: false } });
   });
 
+  it('**자기 제한이 이미 그만큼 좁으면 옮겨 적었다고 말하지 않는다** — 응답도 감사도', async () => {
+    const { owner, a, top, mid, leaf } = await setup();
+    await restrict(db, top, 'view', owner, { edit: [owner, a] });
+    await restrict(db, leaf, 'view', owner, { edit: [owner] });
+    await drop(leaf, mid);
+    expect(await uc.restorePage(leaf, owner, META)).toEqual({ ok: true, movedToRoot: true, restrictionCarried: false });
+    expect(await state(leaf)).toEqual({ level: 'view', people: { [owner.id]: true } });
+    expect((await rows('page.restore.trash'))[0].detail).toEqual({ title: '초안', movedToRoot: true });
+  });
+
   it('제자리로 돌아가거나 물려받던 것이 없으면 적지 않는다', async () => {
     const { owner, a, top, mid, leaf } = await setup();
     await restrict(db, top, 'view', owner, { edit: [owner, a] });

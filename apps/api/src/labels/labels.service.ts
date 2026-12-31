@@ -48,22 +48,31 @@ export class LabelsService {
   }
 
   async attach(pageId: string, name: string, principal: Principal, tx: Db = this.db): Promise<LabelView> {
-    await this.access.assertWrite(pageId, principal, tx);
-    const label = await this.ensure(name, tx);
-    // 이미 붙어 있으면 조용히 넘어간다 — 두 번 눌렀다고 오류를 보일 일이 아니다
-    await tx.insert(pageLabels).values({ pageId, labelId: label.id }).onConflictDoNothing();
-    return label;
+    return this.change(pageId, principal, tx, async (t) => {
+      const label = await this.ensure(name, t);
+      // 이미 붙어 있으면 조용히 넘어간다 — 두 번 눌렀다고 오류를 보일 일이 아니다
+      await t.insert(pageLabels).values({ pageId, labelId: label.id }).onConflictDoNothing();
+      return label;
+    });
   }
 
   async detach(pageId: string, labelId: string, principal: Principal, tx: Db = this.db): Promise<void> {
-    await this.access.assertWrite(pageId, principal, tx);
-    await tx.delete(pageLabels).where(and(eq(pageLabels.pageId, pageId), eq(pageLabels.labelId, labelId)));
-    // **쓰는 곳이 없어진 라벨은 지운다.** 안 그러면 자동완성 목록이 쓰레기로 찬다
-    const [{ n }] = await tx
-      .select({ n: sql<number>`count(*)::int` })
-      .from(pageLabels)
-      .where(eq(pageLabels.labelId, labelId));
-    if (n === 0) await tx.delete(labels).where(eq(labels.id, labelId));
+    await this.change(pageId, principal, tx, async (t) => {
+      await t.delete(pageLabels).where(and(eq(pageLabels.pageId, pageId), eq(pageLabels.labelId, labelId)));
+      // **쓰는 곳이 없어진 라벨은 지운다.** 안 그러면 자동완성 목록이 쓰레기로 찬다
+      const [{ n }] = await t
+        .select({ n: sql<number>`count(*)::int` })
+        .from(pageLabels)
+        .where(eq(pageLabels.labelId, labelId));
+      if (n === 0) await t.delete(labels).where(eq(labels.id, labelId));
+    });
+  }
+
+  /** 판정하고, 페이지 행을 잠근 뒤 다시 판정하고 쓴다 (P23 D.2) */
+  private async change<T>(pageId: string, principal: Principal, tx: Db, write: (t: Db) => Promise<T>): Promise<T> {
+    const judge = (t: Db) => this.access.assertWrite(pageId, principal, t);
+    await judge(tx);
+    return this.access.locked(pageId, tx, judge, (_, t) => write(t));
   }
 
   /** 라벨로 페이지 찾기 (FR-534). **권한을 질의에서 건다** — 검색과 같은 판단이다 */

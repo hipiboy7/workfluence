@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, PayloadTooLargeException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, NotFoundException, PayloadTooLargeException } from '@nestjs/common';
 import { attachmentIdOf, type AttachmentView, type Principal } from '@workfluence/shared';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
@@ -60,7 +60,8 @@ export class AttachmentsService {
   }
 
   async upload(pageId: string, file: UploadedFileLike, principal: Principal, tx: Db = this.db): Promise<AttachmentView> {
-    await this.access.assertWrite(pageId, principal, tx);
+    const judge = (t: Db) => this.access.assertWrite(pageId, principal, t);
+    await judge(tx);
 
     // **정책값을 읽는다** — 관리자가 화면에서 바꾸면 재기동 없이 다음 요청부터 먹는다 (FR-523).
     // 환경변수는 이 기계의 천장이고, 그 아래에서 운영이 조절한다
@@ -91,12 +92,16 @@ export class AttachmentsService {
     const sha256 = createHash('sha256').update(file.buffer).digest('hex');
     if (!(await this.storage.has(sha256))) await this.storage.put(sha256, file.buffer);
 
-    const [row] = await tx
-      .insert(attachments)
-      // **선언한 형식이 아니라 우리가 도출한 형식을 저장한다** — 이 값이 다운로드 응답 헤더가 된다
-      .values({ pageId, sha256, filename: file.originalname, mime: canonicalMime(file.originalname), size: file.size, uploadedBy: principal.id })
-      .returning();
-    return this.view(row, tx);
+    // **검사하고 파일을 쓰는 사이 제한이 걸렸을 수 있다** — 행을 쓰기 직전에 다시 본다 (P23 D.2). 파일을 쓰는 동안은 페이지 행을 쥐지 않는다. 막혀도 쓴
+    // 파일은 지우지 않는다 — 내용 해시로 한 벌이라 남의 첨부일 수 있다. 행을 넣다 실패한 때와 같이 가리키는 행 없이 남고, 받을 길은 없다
+    return this.access.locked(pageId, tx, judge, async (_, t) => {
+      const [row] = await t
+        .insert(attachments)
+        // **선언한 형식이 아니라 우리가 도출한 형식을 저장한다** — 이 값이 다운로드 응답 헤더가 된다
+        .values({ pageId, sha256, filename: file.originalname, mime: canonicalMime(file.originalname), size: file.size, uploadedBy: principal.id })
+        .returning();
+      return this.view(row, t);
+    });
   }
 
   /** 읽을 수 있는 첨부. 권한은 그 첨부가 달린 페이지의 판정을 따른다 (FR-416) — 못 읽으면 404 */
@@ -159,9 +164,9 @@ export class AttachmentsService {
     if (!row) throw new NotFoundException(NOT_FOUND);
     // **중지된 스페이스에서는 올린 사람도 지우지 못한다.** `spaceAccess`가 "중지 상태: 누구도
     // 쓰기 불가"로 판정하는데 여기서 작성자만 빠져나가면 판정이 두 벌이 된다 (P3 자체 점검 #4)
-    const ctx = await this.access.assertWrite(row.pageId, principal, tx, 'live', NOT_FOUND);
-    if (!ctx.access.canWrite && row.uploadedBy !== principal.id) throw new ForbiddenException('이 첨부를 지울 권한이 없다');
-    await tx.update(attachments).set({ deletedAt: new Date() }).where(eq(attachments.id, id));
+    const judge = (t: Db) => this.access.assertWrite(row.pageId, principal, t, 'live', NOT_FOUND);
+    await judge(tx);
+    await this.access.locked(row.pageId, tx, judge, (_, t) => t.update(attachments).set({ deletedAt: new Date() }).where(eq(attachments.id, id)));
     return row;
   }
 }

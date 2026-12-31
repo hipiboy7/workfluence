@@ -5,7 +5,7 @@ import { DB, type Db } from '../db/db.module';
 import type { MentionOutcome } from '../notifications/notifications.service';
 import { comments, users, type CommentRow } from '../db/schema';
 import { NotificationsService } from '../notifications/notifications.service';
-import { PageAccessService } from '../pages/page-access.service';
+import { PageAccessService, type PageContext } from '../pages/page-access.service';
 
 /** 없는 댓글과, 볼 수 없는 페이지의 댓글이 함께 쓰는 말 (P23 FR-2602) */
 const NOT_FOUND = '댓글을 찾을 수 없다';
@@ -56,8 +56,17 @@ export class CommentsService {
   }
 
   async create(pageId: string, dto: CreateCommentDto, principal: Principal, tx: Db = this.db, onMentions?: (m: MentionOutcome) => void): Promise<CommentView> {
-    const ctx = await this.access.assertComment(pageId, principal, tx);
+    return this.change(pageId, principal, tx, undefined, (ctx, t) => this.insert(pageId, dto, principal, t, ctx, onMentions));
+  }
 
+  /** 판정하고, 페이지 행을 잠근 뒤 다시 판정하고 쓴다 (P23 D.2) */
+  private async change<T>(pageId: string, principal: Principal, tx: Db, missing: string | undefined, write: (ctx: PageContext, t: Db) => Promise<T>): Promise<T> {
+    const judge = (t: Db) => this.access.assertComment(pageId, principal, t, missing);
+    await judge(tx);
+    return this.access.locked(pageId, tx, judge, write);
+  }
+
+  private async insert(pageId: string, dto: CreateCommentDto, principal: Principal, tx: Db, ctx: PageContext, onMentions?: (m: MentionOutcome) => void): Promise<CommentView> {
     if (dto.parentId) {
       const parent = await tx.query.comments.findFirst({ where: and(eq(comments.id, dto.parentId), isNull(comments.deletedAt)) });
       if (!parent || parent.pageId !== pageId) throw new BadRequestException('원 댓글을 찾을 수 없다');
@@ -84,28 +93,29 @@ export class CommentsService {
   async update(id: string, dto: UpdateCommentDto, principal: Principal, tx: Db = this.db): Promise<CommentView> {
     const row = await tx.query.comments.findFirst({ where: and(eq(comments.id, id), isNull(comments.deletedAt)) });
     if (!row) throw new NotFoundException(NOT_FOUND);
-    const ctx = await this.access.assertComment(row.pageId, principal, tx, NOT_FOUND);
-    if (row.createdBy !== principal.id) throw new ForbiddenException('남의 댓글은 고칠 수 없다');
-
-    const [next] = await tx
-      .update(comments)
-      .set({ bodyJson: stampSchemaVersion(dto.body), updatedAt: new Date() })
-      .where(eq(comments.id, id))
-      .returning();
-    return this.view(next, principal, this.moderates(ctx.access, principal), tx);
+    return this.change(row.pageId, principal, tx, NOT_FOUND, async (ctx, t) => {
+      if (row.createdBy !== principal.id) throw new ForbiddenException('남의 댓글은 고칠 수 없다');
+      const [next] = await t
+        .update(comments)
+        .set({ bodyJson: stampSchemaVersion(dto.body), updatedAt: new Date() })
+        .where(eq(comments.id, id))
+        .returning();
+      return this.view(next, principal, this.moderates(ctx.access, principal), t);
+    });
   }
 
   async remove(id: string, principal: Principal, tx: Db = this.db): Promise<CommentRow> {
     const row = await tx.query.comments.findFirst({ where: and(eq(comments.id, id), isNull(comments.deletedAt)) });
     if (!row) throw new NotFoundException(NOT_FOUND);
     // 중지된 스페이스에서는 작성자도 지우지 못한다 — 판정을 두 벌로 만들지 않는다 (P3 자체 점검 #4)
-    const ctx = await this.access.assertComment(row.pageId, principal, tx, NOT_FOUND);
-    if (row.createdBy !== principal.id && !this.moderates(ctx.access, principal)) {
-      throw new ForbiddenException('이 댓글을 지울 권한이 없다');
-    }
-    // soft delete (CLAUDE.md 6절). 대댓글은 함께 지우지 않는다 — 답만 남으면 문맥이 사라지지만,
-    // 남의 답을 지우는 쪽이 더 큰 일이다. 화면은 지워진 원 댓글 자리를 비워 둔다
-    await tx.update(comments).set({ deletedAt: new Date() }).where(eq(comments.id, id));
-    return row;
+    return this.change(row.pageId, principal, tx, NOT_FOUND, async (ctx, t) => {
+      if (row.createdBy !== principal.id && !this.moderates(ctx.access, principal)) {
+        throw new ForbiddenException('이 댓글을 지울 권한이 없다');
+      }
+      // soft delete (CLAUDE.md 6절). 대댓글은 함께 지우지 않는다 — 답만 남으면 문맥이 사라지지만,
+      // 남의 답을 지우는 쪽이 더 큰 일이다. 화면은 지워진 원 댓글 자리를 비워 둔다
+      await t.update(comments).set({ deletedAt: new Date() }).where(eq(comments.id, id));
+      return row;
+    });
   }
 }
