@@ -1,6 +1,6 @@
 import { ALLOWED_UPLOAD_EXTENSIONS, PAGE_TREE_MAX_DEPTH } from '@workfluence/shared';
 import type { EntityObject } from './entities';
-import { scanBody, type BodyFlag } from './storage-format';
+import { MAX_SAVED_BYTES, scanBody, type BodyFlag } from './storage-format';
 
 /** 세는 대상인 글의 종류. 첨부도 Confluence에서는 글(content)의 하나다 */
 const CONTENT = ['Page', 'BlogPost', 'Comment', 'Attachment'] as const;
@@ -18,9 +18,8 @@ const SCHEMA_OF = new Set([
 /** 값을 그대로 보여도 되는 `ContentProperty`의 이름 — 인라인 댓글과 첨부의 것뿐이다 (H-8·H-9) */
 const KNOWN_PROPERTIES = new Set(['inline-comment', 'inline-marker-ref', 'inline-original-selection', 'status', 'MEDIA_TYPE', 'FILESIZE', 'MINOR_EDIT', 'VERSION_COMMENT']);
 
-/** 우리 쪽 한도 — 제목(`pages.title`), REST 저장 본문, 첨부 기본 상한(`WF_UPLOAD_MAX_MB`의 기본값) */
+/** 우리 쪽 한도 — 제목(`pages.title`), 첨부 기본 상한(`WF_UPLOAD_MAX_MB`의 기본값) */
 const TITLE_MAX = 300;
-const BODY_MAX = 2 * 1024 * 1024;
 const FILE_MAX = 20 * 1024 * 1024;
 
 const ATTACHMENT_FILE = /^attachments\/(\d+)\/(\d+)(?:\/(\d+))?$/;
@@ -272,7 +271,7 @@ export class Inventory {
     const body = o.props.get('body') ?? '';
     b.scanned++;
     b.maxChars = Math.max(b.maxChars, body.length);
-    if (body.length > BODY_MAX) b.overLimit++;
+    if (body.length > MAX_SAVED_BYTES) b.overLimit++;
     const s = scanBody(body);
     if (s.error) b.broken++;
     b.maxDepth = Math.max(b.maxDepth, s.depth);

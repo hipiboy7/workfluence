@@ -12,6 +12,9 @@ export type BodyScan = {
   depth: number;
 };
 
+/** 화면에서 혼자 편집으로 저장할 수 있는 요청의 상한(`bootstrap.ts`의 `2mb`) — 넘는 본문은 넣어져도 고칠 수 없는 페이지가 된다 */
+export const MAX_SAVED_BYTES = 2 * 1024 * 1024;
+
 const NOTHING = Symbol('stop');
 const ENTITY = /(undefined entity\.|malformed character entity\.|disallowed character in entity name\.)$/;
 const CONTROL = /disallowed character\.$/;
